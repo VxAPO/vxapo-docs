@@ -4,8 +4,9 @@
 > **定位**：App 是**面向终端用户**的界面层（overview「三层分离」），只做决策与写文件，
 > 不做实时音频处理；与 DLL 的唯一通信通道是文件系统（config.toml / 预设 TOML）。
 > **依据**：源码实读 `D:\APO_Project\VxAPO\vxapo-app`（Vite 7 + React 19 + TS 5.8 +
-> framer-motion 13 + lucide-react + @radix-ui + @dnd-kit + @tauri-apps/api 2，2026-08-23）
+> framer-motion 13 + lucide-react + @radix-ui + @dnd-kit + Electron 44，2026-08-23）
 > + `CLI 引用规范.md` / `overview/项目概览.md` / driver `配置与DSP设计.md`。
+> **外壳**：Electron 44 单轨（`electron/main.mjs` 主进程 + `electron/preload.cjs`，经 `window.vxapo` 桥通信）；Tauri 已移除。
 >
 > **最近修订**：2026-09-12 —— 按 app/driver/cli 三仓库当前代码回填旧 GUID 残留横幅与
 > 迁移/清理、轮询与缓存策略、组件/hook 清单与后端命令表。
@@ -33,15 +34,16 @@
 vxapo-app/
 ├── package.json            # Vite 7 + React 19 + TS 5.8 + framer-motion 13 + lucide-react 1.x
 │                           # + @dnd-kit + @radix-ui（react-dialog/select/slider/switch）
-│                           # + @tauri-apps/api 2 + plugin-dialog + plugin-opener
+│                           # + electron / electron-builder（主进程 + NSIS 打包）
 │                           # + sharp/@resvg/resvg-js（图标管线）
-│                           # scripts: dev / build / build:win / icon:fix
+│                           # scripts: dev / build / electron:dev / electron:build / icon:fix
 ├── index.html / vite.config.ts / tsconfig*.json
-├── src-tauri/              # Tauri 2 Rust 后端
-│   ├── Cargo.toml / tauri.conf.json / icons/（多尺寸 ico + png）
-│   └── src/
-│       ├── main.rs
-│       └── lib.rs          # 18 个 Tauri commands + 提权 CLI 封装（见第八章）
+├── electron/               # Electron 主进程（唯一后端）
+│   ├── main.mjs            # 23 个 IPC 命令 + 提权 CLI 封装（见第八章）
+│   ├── preload.cjs         # 暴露 window.vxapo 桥（invoke / listen）
+│   └── launch-elevated.mjs / after-pack-rcedit.mjs / app.manifest.xml
+├── resources/              # 随包二进制 vxapo-cli.exe / vxapo_driver.dll
+├── icons/                  # icon.ico / icon.icns / 多尺寸 png
 └── src/
     ├── main.tsx            # 入口（挂载 App + I18nProvider）
     ├── App.tsx             # 主应用：设备/配置/效果器/预设/语义与参数视图编排
@@ -57,9 +59,10 @@ vxapo-app/
 
 **现状结论**：
 
-- Tauri **Rust 后端**提供 18 个命令：config 读写（含指纹短路读）、设备列表、安装/卸载
-  （含失败回滚）、旧 GUID 残留列表/迁移/清理/ACL 修复、进度读取、导入导出、资源管理器定位、
-  语言读写、窗口显示；并启用 `opener` / `dialog` 插件。
+- **Electron 主进程**（`electron/main.mjs`）经 `ipcMain.handle` 提供 23 个命令：config 读写
+  （含指纹短路读）、设备列表、安装/卸载（含失败回滚）、旧 GUID 残留列表/迁移/清理/ACL 修复、
+  进度读取、导入导出、资源管理器定位、语言读写、窗口显示与窗口控制；前端不 import 任何
+  `@tauri-apps/*`，唯一 IPC 通道是 preload 暴露的 `window.vxapo`（`invoke` / `listen`）。
 - 前端按 `components / hooks / lib / data / styles` 拆分；业务状态集中在 `App.tsx` 与 hooks，
   组件受控。
 - 已实现：设备枚举、config 读写与自动保存（300ms 去抖）、外部热更新轮询
@@ -88,7 +91,7 @@ src/
 │                              # useCurveHover, useThrottledCompute, useTheme,
 │                              # useInterval, useWindowControls, useEdgeTintLayer, useGlassRing
 ├── lib/
-│   ├── api.ts                 # Tauri 命令封装
+│   ├── api.ts                 # IPC 命令封装（window.vxapo.invoke）
 │   ├── model.ts               # 共享类型 + 类型守卫
 │   ├── toml.ts                # buildToml / parseConfigWithTail
 │   ├── effects.ts             # 效果器定义/参数/语义强度往返
@@ -115,7 +118,7 @@ src/
 | `App.tsx` | 主布局 + 状态编排：设备选择、视图切换、配置加载/自动保存、安装/卸载流程、框选 | 只做组合与状态，组件实现下沉到 components/hooks |
 | `App.css` / `new.css` | 样式入口；new.css 按固定顺序 `@import styles/*` | dark.css 最后级联 |
 | `lib/model.ts` | 共享类型：`Device`、`Block`、`Band`、`EffectItem`、`PresetLibraryEntry`、`ViewMode`、`ThemeMode` 等 + 类型守卫 | 组件/面板不得各自定义业务类型 |
-| `lib/api.ts` | Tauri 命令封装：`readConfig` / `writeConfig` / `listDevices` / `installDevice` / `uninstallDevice` / `rollbackInstall` / `exportConfig` 等 | 不直接操作文件系统 |
+| `lib/api.ts` | IPC 命令封装（`window.vxapo.invoke`）：`readConfig` / `writeConfig` / `listDevices` / `installDevice` / `uninstallDevice` / `rollbackInstall` / `exportConfig` 等 | 不直接操作文件系统 |
 | `lib/toml.ts` | `buildToml` / `parseConfigWithTail`：生成与解析 config.toml（PEQ 块 + 非 PEQ 效果器 + tail 保留） | 与 driver `[[effects]]` 模型一致 |
 | `lib/effects.ts` | 效果器定义、参数合法性、默认值、`semanticStrength` / `applySemanticStrength` | 与 driver 参数键一致 |
 | `lib/blocks.ts` / `accent.ts` | Block 工具、语义单元、预设展开、组色/预设色推导（OKLCH 配色） | — |
@@ -174,21 +177,22 @@ src/
 | ~~`useToast.ts`~~ | 通知——**已并入 `stores/uiStore.ts`**（Toast 状态与 2.5s 自动消失沿原实现） |
 | `useInterval.ts` / `useWindowControls.ts` | 可暂停固定间隔轮询 / 窗口控制 |
 
-### 3.5 src-tauri（Rust 后端命令）
+### 3.5 electron（主进程命令）
 
 | 命令 | 职责 |
 |------|------|
 | `write_config` / `read_config` | 原子写 / 读 `C:\ProgramData\VxAPO\{guid}\config.toml` |
-| `read_config_checked` | 带内容指纹的读：与传入 `known_revision` 相同则只回指纹、`text = null`（轮询短路） |
+| `read_config_checked` | 带内容指纹的读：与传入 `knownRevision` 相同则只回指纹、`text = null`（轮询短路） |
 | `read_lang` / `write_lang` | 读写界面语言 `lang.txt`（与安装器共用） |
 | `list_devices` | 调 `vxapo-cli list --json` 并反序列化为强类型 `Device[]` |
-| `install_device` | 后台线程流式执行 `vxapo-cli install --verify --progress-file`，逐行 emit `install-progress`，返回 `InstallResult` |
+| `install_device` | 流式执行 `vxapo-cli install --verify --progress-file`，逐行向渲染进程推送 `install-progress` 事件，返回 `InstallResult` |
 | `uninstall_device` / `rollback_install` | 提权运行 CLI 卸载 / 安装失败兜底回滚 |
 | `list_stale_installs` | 只读调用 `vxapo-cli stale list --json`，返回 `StaleInstall[]` |
 | `migrate_stale_install` / `cleanup_stale_install` / `repair_stale_acl` | 提权调用 CLI `stale migrate` / `cleanup` / `fix-acl`，迁移旧 GUID 残留、清理孤儿记录、修 config ACL |
 | `read_progress` | 读取提权 CLI 的进度文件 |
 | `read_import_file` / `export_config` / `open_in_explorer` | 导入导出与资源管理器定位 |
 | `show_main_window` | 按系统明暗设置背景色后显示主窗口（消除白屏） |
+| `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | 窗口控制（顶栏自绘按钮调用）；最大化状态变化经 `win-max-state` 事件推送到渲染进程 |
 
 ---
 
@@ -213,7 +217,8 @@ src/
 UI 操作（增删频段/改参数/切换 enabled/应用预设/语义强度）
   → markDirty()
   → 300ms 去抖后 buildToml(blocks, enabled, effects, channelCtx) + tail
-  → Tauri write_config(guid, content)   # Rust 原子写 C:\ProgramData\VxAPO\{guid}\config.toml
+  → window.vxapo.invoke("write_config", { guid, content })   # 主进程原子写（tmp + rename）
+      C:\ProgramData\VxAPO\{guid}\config.toml
   → driver watcher 检测变更 → 热重载
   → useConfig 每 2s 轮询 read_config（后端按内容指纹短路；窗口不可见时暂停，恢复可见补一次），
      外部变更自动刷新 UI（编辑中跳过）
@@ -257,14 +262,14 @@ UI 操作（增删频段/改参数/切换 enabled/应用预设/语义强度）
 
 ```text
 useDevices（挂载 + 每 5s 轮询；安装中暂停）
-  → listDevices() + listStaleInstalls()（Tauri → CLI list --json / stale list --json）
+  → listDevices() + listStaleInstalls()（Electron 主进程 → CLI list --json / stale list --json）
   → devices / staleInstalls 分别浅比较后入库
 
 StaleInstallBanner（仅当残留项 target_guid == 当前选中设备时渲染）
   → 命中多条时优先 matched_partial，其次按 config_mtime_ms 最新
   → [迁移]（matched_partial 显示"迁移修复"，否则显示"迁移配置"）
        → 确认弹窗（展示目标设备 / config / snapshot / 推断模式）
-       → migrateStale(from, to) → Tauri migrate_stale_install → CLI stale migrate
+       → migrateStale(from, to) → invoke("migrate_stale_install") → CLI stale migrate
        → refresh() 重新拉设备与残留列表
   → [清理] → 对命中项逐个 cleanupStale(guid) → CLI stale cleanup → refresh()
 
@@ -424,10 +429,10 @@ export interface MigrationReport {
 
 1. **App 不触碰实时音频**：只做配置生成与设备管理，DSP 由 driver pipeline 处理。
 2. **config 路径固定**：`C:\ProgramData\VxAPO\{GUID}\config.toml`（与 CLI/driver 对齐）。
-3. **config 写回由 App/Rust 原子写**：临时文件 + rename；未知第三方效果器保留 `tail` 不破坏。
+3. **config 写回由主进程原子写**：临时文件 + rename；未知第三方效果器保留 `tail` 不破坏。
 4. **自动保存与刷新**：300ms 去抖；外部热更新通过 2s 轮询同步 UI（带内容指纹短路，
    窗口不可见时暂停）；设备/残留列表 5s 轮询，安装进行中暂停。
-5. **安装/卸载走 CLI 提权**：Rust 侧隐藏提权调用 `vxapo-cli install/uninstall`，
+5. **安装/卸载走 CLI 提权**：Electron 主进程隐藏提权调用 `vxapo-cli install/uninstall`，
    安装走 `--verify` 闭环，失败有 `rollback_install` 兜底；不直接写注册表。
 6. **顶层总开关已实现**：`enabled` 字段控制整链 passthrough；标签页调音开关逐设备记忆，
    初次打开即按磁盘状态显示。
@@ -441,21 +446,21 @@ export interface MigrationReport {
 
 ---
 
-## 八、后端命令接口（Tauri，已实现）
+## 八、后端命令接口（Electron，已实现）
 
-> Rust 后端（`src-tauri/src/lib.rs`）已实现以下命令，前端经 `@tauri-apps/api` invoke 调用。
+> Electron 主进程（`electron/main.mjs` 的 `registerIpc`）已实现以下命令；前端经 `electron/preload.cjs` 暴露的 `window.vxapo.invoke(cmd, args)` 调用，事件经同桥的 `listen(channel, cb)` 订阅（preload 仅放行 `install-progress` / `win-max-state` 两个通道）。
 
 | 命令 | 输入 | 输出 | 底层 |
 |------|------|------|------|
-| `list_devices` | — | `Device[]` | CLI `list --json` + serde 反序列化 |
+| `list_devices` | — | `Device[]` | CLI `list --json` + `JSON.parse`（缺 `slots` 时补空表） |
 | `read_config` | guid | `String` | 读 `C:\ProgramData\VxAPO\{guid}\config.toml` |
-| `read_config_checked` | guid, known_revision | `{revision, text?}` | 带内容指纹的读（未变时 text=null，供 2s 轮询短路） |
+| `read_config_checked` | guid, knownRevision | `{revision, text}` | 带内容指纹的读（未变时 text=null，供 2s 轮询短路） |
 | `write_config` | guid, content | `()` | 原子写 config.toml（tmp + rename） |
-| `install_device` | guid | `InstallResult` | 后台线程 `install --verify --progress-file`，emit `install-progress` |
+| `install_device` | guid | `InstallResult` | 异步子进程 `install --verify --progress-file`，emit `install-progress` |
 | `uninstall_device` | guid | `String` | 提权 `uninstall -d <guid>`（不带 `--json`） |
 | `rollback_install` | guid | `String` | 安装失败后提权回滚卸载 |
 | `list_stale_installs` | — | `StaleInstall[]` | CLI `stale list --json`（只读，不提权） |
-| `migrate_stale_install` | from, to, config_from?, snapshot_from? | `String`（MigrationReport JSON） | 提权 `stale migrate --from --to --json` |
+| `migrate_stale_install` | from, to, configFrom?, snapshotFrom? | `String`（MigrationReport JSON） | 提权 `stale migrate --from --to --json` |
 | `cleanup_stale_install` | guid | `String` | 提权 `stale cleanup -d <guid> --json` |
 | `repair_stale_acl` | guid | `String` | 提权 `stale fix-acl -d <guid> --json` |
 | `read_progress` | tag | `String` | 读取提权 CLI 进度文件 |
@@ -463,8 +468,10 @@ export interface MigrationReport {
 | `read_lang` / `write_lang` | — / lang | `String` / `()` | 读写界面语言 `lang.txt`（与安装器共用） |
 | `export_config` / `open_in_explorer` | guid/path | `()` | 导出并在资源管理器选中 |
 | `show_main_window` | — | `()` | 按系统明暗设置背景色后显示并最大化主窗口 |
+| `save_dialog` | {title, defaultPath, filters} | `String\|null` | `dialog.showSaveDialog`（用户取消返回 null） |
+| `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | — | `()` / `boolean` | 窗口控制；最大化状态变化经 `win-max-state` 事件推送 |
 
-另启用 Tauri 插件：`tauri-plugin-opener`、`tauri-plugin-dialog`。
+导出/定位与保存对话框走 Electron 内置能力：`dialog.showSaveDialog`（`save_dialog`）、`shell.showItemInFolder`（`open_in_explorer`），不依赖任何 Tauri 插件。
 
 ---
 
@@ -472,7 +479,7 @@ export interface MigrationReport {
 
 ### 已落地
 
-- Tauri 2 后端、设备列表、config 读写、自动保存、安装/卸载提权与验证闭环、失败回滚、
+- Electron 主进程后端（`window.vxapo` 桥）、设备列表、config 读写、自动保存、安装/卸载提权与验证闭环、失败回滚、
   导入导出、i18n。
 - 预设库、PEQ 块编辑、频响曲线（节流重算）、通道模式、拖拽排序、框选批量操作、
   自定义预设存储、语义/参数双视图、效果器语义强度映射、自绘 overlay 滚动条。

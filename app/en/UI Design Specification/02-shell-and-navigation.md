@@ -40,7 +40,7 @@ Content order:
 
 1. `.logo`: VxAPO icon (`VxAPO_icon_v4.svg`), 18×18px.
 2. Settings / Import / Export buttons: `.pill`, 28px tall, padding `0 12px`, radius 9999px.
-3. `.spacer`: draggable window region (`data-tauri-drag-region`).
+3. `.spacer`: draggable window region (`data-app-drag-region`, mapped to `-webkit-app-region: drag` in `styles/topbar.css`).
 4. View switch: `.seg.view-seg` (semantic view / parameter view), wrapped in the `.view-seg-zone` dead zone — see 2.1.
 5. `.spacer`
 6. Window controls: `.pill.winbtn`, minimize / maximize / close; the close button's hover uses a `--danger-soft` background with `--danger` text.
@@ -49,7 +49,7 @@ Content order:
 
 Class: `.seg.view-seg` (styles in `styles/curve.css`), wrapped by `.view-seg-zone`.
 
-- **Both the centering and the dead zone belong to `.view-seg-zone`**: `position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:inline-flex; padding:8px`. It does **not** carry `data-tauri-drag-region`, so a click that lands on the 8px band around the control falls onto this container instead of the top bar / `.spacer` drag region — it cannot accidentally trigger the title bar's double-click maximize/restore (the dead zone also can no longer be used to drag the window; that trade-off is intentional).
+- **Both the centering and the dead zone belong to `.view-seg-zone`**: `position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:inline-flex; padding:8px`. It does **not** carry `data-app-drag-region` and explicitly sets `-webkit-app-region: no-drag` (`.view-seg-zone` in `styles/curve.css`): Electron/Chromium hit-tests app-region **by region**, so unmarked children of the top bar still count as drag region — only an explicit no-drag makes a click on the 8px band around the control land on this container instead of accidentally triggering the title bar's double-click maximize/restore (the dead zone also can no longer be used to drag the window; that trade-off is intentional).
 - `.seg.view-seg` itself is just `position:relative` (the containing block for `.seg-thumb`) plus box model and colors.
 - Container: `display:flex; align-items:center; gap:4px; height:26px; border:1px solid var(--border); border-radius:9999px; background:transparent`.
 - The two buttons `.view-seg button`: `flex:1; height:22px; padding:0 14px; gap:6px`, 12px font, with icons.

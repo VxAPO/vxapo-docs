@@ -2,7 +2,8 @@
 
 > **Purpose**: Define the specification boundary, architecture, module structure, data flow, and evolution path for the VxAPO App (`vxapo-app`).
 > **Positioning**: The App is the end-user UI layer (see `overview/Project Overview.md` "three-layer separation"). It makes decisions and writes files only; it does not perform real-time audio processing. The only communication channel with the DLL is the file system (`config.toml` / preset TOML).
-> **Basis**: Source read of `D:\APO_Project\VxAPO\vxapo-app` (Vite 7 + React 19 + TS 5.8 + framer-motion 13 + lucide-react + @radix-ui + @dnd-kit + @tauri-apps/api 2, 2026-08-23) + `CLI Reference Specification.md` / `overview/Project Overview.md` / driver `Configuration and DSP Design.md`.
+> **Basis**: Source read of `D:\APO_Project\VxAPO\vxapo-app` (Vite 7 + React 19 + TS 5.8 + framer-motion 13 + lucide-react + @radix-ui + @dnd-kit + Electron 44, 2026-08-23) + `CLI Reference Specification.md` / `overview/Project Overview.md` / driver `Configuration and DSP Design.md`.
+> **Shell**: Electron 44 only (`electron/main.mjs` main process + `electron/preload.cjs`, talking over the `window.vxapo` bridge); Tauri has been removed.
 >
 > **Last revision**: 2026-09-12 — refreshed against the current app/driver/cli code: stale-GUID
 > banner + migrate/cleanup, polling/caching strategy, component/hook inventory and backend command table.
@@ -29,15 +30,16 @@
 vxapo-app/
 ├── package.json            # Vite 7 + React 19 + TS 5.8 + framer-motion 13 + lucide-react 1.x
 │                           # + @dnd-kit + @radix-ui (dialog/select/slider/switch)
-│                           # + @tauri-apps/api 2 + plugin-dialog + plugin-opener
+│                           # + electron / electron-builder (main process + NSIS packaging)
 │                           # + sharp/@resvg/resvg-js (icon pipeline)
-│                           # scripts: dev / build / build:win / icon:fix
+│                           # scripts: dev / build / electron:dev / electron:build / icon:fix
 ├── index.html / vite.config.ts / tsconfig*.json
-├── src-tauri/              # Tauri 2 Rust backend
-│   ├── Cargo.toml / tauri.conf.json / icons/ (multi-size ico + png)
-│   └── src/
-│       ├── main.rs
-│       └── lib.rs          # 18 Tauri commands + elevated CLI wrapper (see section 8)
+├── electron/               # Electron main process (the only backend)
+│   ├── main.mjs            # 23 IPC commands + elevated CLI wrapper (see section 8)
+│   ├── preload.cjs         # exposes the window.vxapo bridge (invoke / listen)
+│   └── launch-elevated.mjs / after-pack-rcedit.mjs / app.manifest.xml
+├── resources/              # shipped binaries vxapo-cli.exe / vxapo_driver.dll
+├── icons/                  # icon.ico / icon.icns / multi-size png
 └── src/
     ├── main.tsx            # entry (App + I18nProvider)
     ├── App.tsx             # main app: device/config/effects/preset/semantic+param views
@@ -53,10 +55,12 @@ vxapo-app/
 
 ### 2.2 Current conclusions
 
-- The Tauri Rust backend exposes 18 commands: config read/write (including fingerprint-checked
-  reads), device list, install/uninstall (with rollback), stale-GUID list/migrate/cleanup/ACL
-  repair, progress read, import/export, Explorer reveal, language read/write, and window show;
-  `opener` / `dialog` plugins are enabled.
+- The **Electron main process** (`electron/main.mjs`) registers 23 commands via `ipcMain.handle`:
+  config read/write (including fingerprint-checked reads), device list, install/uninstall (with
+  rollback), stale-GUID list/migrate/cleanup/ACL repair, progress read, import/export, Explorer
+  reveal, language read/write, window show and window controls. The frontend imports nothing from
+  `@tauri-apps/*`; the only IPC channel is the preload-exposed `window.vxapo` bridge (`invoke` /
+  `listen`).
 - The frontend is split into `components / hooks / lib / data / styles`; business state lives in `App.tsx` and hooks; components are controlled.
 - Implemented: device enumeration, config read/write with 300 ms auto-save debounce, 2 s external
   hot-update polling (content-fingerprint short-circuit, paused while the window is hidden),
@@ -85,7 +89,7 @@ src/
 │                              # useCurveHover, useThrottledCompute, useTheme, useToast,
 │                              # useInterval, useWindowControls, useEdgeTintLayer, useGlassRing
 ├── lib/
-│   ├── api.ts                 # Tauri command wrappers
+│   ├── api.ts                 # IPC command wrappers (window.vxapo.invoke)
 │   ├── model.ts               # shared types + type guards
 │   ├── toml.ts                # buildToml / parseConfigWithTail
 │   ├── effects.ts             # effect defs/params/semantic strength round-trip
@@ -112,7 +116,7 @@ src/
 | `App.tsx` | main layout + state orchestration: device selection, view switching, config load/auto-save, install/uninstall flow, marquee | composition/state only |
 | `App.css` / `new.css` | style entry; `new.css` imports `styles/*` in fixed order | dark.css last |
 | `lib/model.ts` | shared types: `Device`, `Block`, `Band`, `EffectItem`, `PresetLibraryEntry`, `ViewMode`, `ThemeMode` + guards | components must not define business types locally |
-| `lib/api.ts` | Tauri command wrappers (`readConfig` / `writeConfig` / `listDevices` / `installDevice` / `uninstallDevice` / `rollbackInstall` / `exportConfig`) | no direct file system access |
+| `lib/api.ts` | IPC command wrappers (via `window.vxapo.invoke`): `readConfig` / `writeConfig` / `listDevices` / `installDevice` / `uninstallDevice` / `rollbackInstall` / `exportConfig` | no direct file system access |
 | `lib/toml.ts` | `buildToml` / `parseConfigWithTail` | matches driver `[[effects]]` model |
 | `lib/effects.ts` | effect defs, param validation, defaults, semantic strength round-trip | keys match driver |
 | `lib/blocks.ts` / `accent.ts` | block helpers, semantic units, accent derivation (OKLCH) | — |
@@ -171,7 +175,7 @@ src/
 | ~~`useToast.ts`~~ | notifications — **merged into `stores/uiStore.ts`** (Toast state + 2.5 s auto-dismiss kept from the original implementation) |
 | `useInterval` / `useWindowControls` | pausable interval polling / window controls |
 
-### 3.5 src-tauri backend commands
+### 3.5 electron main-process commands
 
 | Command | Responsibility |
 |---------|----------------|
@@ -179,13 +183,14 @@ src/
 | `read_config_checked` | fingerprint-checked read: returns the revision and `text = null` when unchanged (poll short-circuit) |
 | `read_lang` / `write_lang` | read/write UI language `lang.txt` (shared with the installer) |
 | `list_devices` | invoke `vxapo-cli list --json` and deserialize to `Device[]` |
-| `install_device` | background-thread `vxapo-cli install --verify --progress-file`, emits `install-progress`, returns `InstallResult` |
+| `install_device` | streams `vxapo-cli install --verify --progress-file`, emits `install-progress` to the renderer, returns `InstallResult` |
 | `uninstall_device` / `rollback_install` | elevated CLI uninstall / install-failure rollback |
 | `list_stale_installs` | read-only `vxapo-cli stale list --json` → `StaleInstall[]` |
 | `migrate_stale_install` / `cleanup_stale_install` / `repair_stale_acl` | elevated CLI `stale migrate` / `cleanup` / `fix-acl`: migrate stale GUIDs, clean up orphans, repair config ACL |
 | `read_progress` | read progress file from elevated CLI |
 | `read_import_file` / `export_config` / `open_in_explorer` | import/export and Explorer reveal |
 | `show_main_window` | set background color per system dark mode, then show main window (no white flash) |
+| `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | window controls (called by the self-drawn top-bar buttons); maximize state changes are pushed to the renderer on `win-max-state` |
 
 ---
 
@@ -207,7 +212,7 @@ src/
 UI operation (add/edit band, toggle enabled, apply preset, semantic strength)
   -> markDirty()
   -> after 300 ms debounce, buildToml(blocks, enabled, effects, channelCtx) + tail
-  -> Tauri write_config(guid, content)   # Rust atomic write
+  -> window.vxapo.invoke("write_config", { guid, content })   # atomic write in the main process (tmp + rename)
   -> driver watcher detects change -> hot reload
   -> useConfig polls read_config every 2 s (backend short-circuits on the content fingerprint;
      paused while the window is hidden, refreshed once on return); external changes refresh the UI
@@ -232,14 +237,14 @@ Curve preview (independent path):
 
 ```text
 useDevices (mount + 5 s poll; paused during install)
-  -> listDevices() + listStaleInstalls() (Tauri -> CLI `list --json` / `stale list --json`)
+  -> listDevices() + listStaleInstalls() (Electron main process -> CLI `list --json` / `stale list --json`)
   -> shallow-compare and store devices / staleInstalls
 
 StaleInstallBanner (rendered only when a stale record's target_guid == the selected device)
   -> multiple matches: prefer matched_partial, then the newest config_mtime_ms
   -> [migrate] ("migrate + repair" for matched_partial, otherwise "migrate config")
        -> confirm dialog (target device / config / snapshot / inferred mode)
-       -> migrateStale(from, to) -> Tauri migrate_stale_install -> CLI `stale migrate`
+       -> migrateStale(from, to) -> invoke("migrate_stale_install") -> CLI `stale migrate`
        -> refresh() reloads devices + stale records
   -> [cleanup] -> cleanupStale(guid) per match -> CLI `stale cleanup` -> refresh()
 
@@ -402,7 +407,7 @@ Semantic strength round-trip (`semanticStrength` / `applySemanticStrength`):
 
 1. The App does not touch real-time audio; DSP is handled by the driver pipeline.
 2. Config path is fixed: `C:\ProgramData\VxAPO\{GUID}\config.toml`.
-3. Config writes are atomic in Rust (temp file + rename); unknown third-party effects are preserved via `tail`.
+3. Config writes are atomic in the main process (temp file + rename); unknown third-party effects are preserved via `tail`.
 4. Auto-save uses a 300 ms debounce; external hot updates are synchronized by a 2 s poll
    (content-fingerprint short-circuit, paused while the window is hidden); device/stale lists poll
    every 5 s and pause during install.
@@ -417,19 +422,19 @@ Semantic strength round-trip (`semanticStrength` / `applySemanticStrength`):
 
 ---
 
-## 8. Tauri backend commands (implemented)
+## 8. Electron backend commands (implemented)
 
 | Command | Input | Output | Implementation |
 |---------|-------|--------|----------------|
-| `list_devices` | — | `Device[]` | CLI `list --json` + serde deserialization |
+| `list_devices` | — | `Device[]` | CLI `list --json` + `JSON.parse` (missing `slots` filled with an empty map) |
 | `read_config` | guid | `String` | read `C:\ProgramData\VxAPO\{guid}\config.toml` |
-| `read_config_checked` | guid, known_revision | `{revision, text?}` | fingerprint-checked read (`text = null` when unchanged, for the 2 s poll) |
+| `read_config_checked` | guid, knownRevision | `{revision, text}` | fingerprint-checked read (`text = null` when unchanged, for the 2 s poll) |
 | `write_config` | guid, content | `()` | atomic write (tmp + rename) |
-| `install_device` | guid | `InstallResult` | background `install --verify --progress-file`, emits `install-progress` |
+| `install_device` | guid | `InstallResult` | async `install --verify --progress-file`, emits `install-progress` |
 | `uninstall_device` | guid | `String` | elevated `uninstall -d <guid>` (no `--json`; plain output is captured) |
 | `rollback_install` | guid | `String` | elevated rollback after install failure |
 | `list_stale_installs` | — | `StaleInstall[]` | CLI `stale list --json` (read-only, no elevation) |
-| `migrate_stale_install` | from, to, config_from?, snapshot_from? | `String` (MigrationReport JSON) | elevated `stale migrate --from --to --json` |
+| `migrate_stale_install` | from, to, configFrom?, snapshotFrom? | `String` (MigrationReport JSON) | elevated `stale migrate --from --to --json` |
 | `cleanup_stale_install` | guid | `String` | elevated `stale cleanup -d <guid> --json` |
 | `repair_stale_acl` | guid | `String` | elevated `stale fix-acl -d <guid> --json` |
 | `read_progress` | tag | `String` | read elevated CLI progress file |
@@ -437,8 +442,10 @@ Semantic strength round-trip (`semanticStrength` / `applySemanticStrength`):
 | `read_lang` / `write_lang` | — / lang | `String` / `()` | read/write UI language `lang.txt` (shared with the installer) |
 | `export_config` / `open_in_explorer` | guid/path | `()` | export and reveal in Explorer |
 | `show_main_window` | — | `()` | set background per system dark mode, show and maximize window |
+| `save_dialog` | {title, defaultPath, filters} | `String\|null` | `dialog.showSaveDialog` (null when cancelled) |
+| `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | — | `()` / `boolean` | window controls; maximize state changes are pushed on `win-max-state` |
 
-Additional Tauri plugins: `tauri-plugin-opener`, `tauri-plugin-dialog`.
+Export/reveal and the save dialog use built-in Electron APIs instead of plugins: `dialog.showSaveDialog` (`save_dialog`) and `shell.showItemInFolder` (`open_in_explorer`).
 
 ---
 
@@ -446,7 +453,7 @@ Additional Tauri plugins: `tauri-plugin-opener`, `tauri-plugin-dialog`.
 
 ### Implemented
 
-- Tauri 2 backend, device list, config read/write, auto-save, elevated install/uninstall with verification loop and rollback, import/export, i18n.
+- Electron main-process backend (the `window.vxapo` bridge), device list, config read/write, auto-save, elevated install/uninstall with verification loop and rollback, import/export, i18n.
 - Preset library, PEQ block editing, curve preview (throttled), channel mode, drag sorting, marquee batch operations, custom preset storage, semantic/parameter dual views, effect semantic strength mapping, custom overlay scrollbar.
 - Stale GUIDs: in-page banner with one-click migrate/cleanup and post-migration ACL self-repair
   (wired to the driver/cli `stale` commands).
