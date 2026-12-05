@@ -14,7 +14,7 @@ telemetry/    -> depends on utils/ring.rs
 
 > **No api/interface layer**: the driver's external surface is the crate root `lib.rs` and the
 > modules it exposes — the CLI depends on the crate as a path dependency and reuses `install/`
-> functions directly, and the App goes through CLI / Tauri commands. Neither goes through an extra
+> functions directly, and the App goes through the CLI. Neither goes through an extra
 > API layer. The dependency flow stays `sys <- pipeline <- config`, plus `install/`,
 > `object/` (the only glue layer), `telemetry/` and `utils/`. Keeping RT types out of the public
 > surface is done by **visibility tightening** (`pub(crate)`, no re-exports; see D8), not by

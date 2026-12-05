@@ -15,12 +15,12 @@ VxAPO is a Windows audio APO (Audio Processing Object) DSP engine that provides:
 |-----------|-------------|
 | `vxapo-driver` | Windows APO DLL; core DSP and install logic |
 | `vxapo-cli` | Command-line tool for device enumeration, install/uninstall, config, snapshot |
-| `vxapo-app` | Tauri 2 + React desktop application for end users |
+| `vxapo-app` | Electron 44 + React desktop application for end users |
 
 ## 3. Current architecture
 
 ```text
-vxapo-app (React/Tauri)
+vxapo-app (React/Electron)
     |
     | config.toml / CLI --json
     v

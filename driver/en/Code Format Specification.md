@@ -30,12 +30,12 @@ Config file locations:
 |---|---|
 | `vxapo-driver` | repository root |
 | `vxapo-cli` | repository root (shared with `protocol/`) |
-| `vxapo-app` | **`src-tauri/`** (the root is not a Cargo package) |
+| `vxapo-app` | none (no Rust code) |
 
-All three are **byte-identical**; verify with a hash:
+Both are **byte-identical**; verify with a hash:
 
 ```sh
-sha256sum vxapo-driver/rustfmt.toml vxapo-cli/rustfmt.toml vxapo-app/src-tauri/rustfmt.toml
+sha256sum vxapo-driver/rustfmt.toml vxapo-cli/rustfmt.toml
 ```
 
 ### Why defaults instead of `use_small_heuristics = "Max"`
@@ -130,7 +130,7 @@ All four repositories have GitHub remotes; `.github/workflows/` could run
 |---|---|---|
 | `vxapo-driver` | `cargo fmt --all -- --check` | self-contained |
 | `vxapo-cli` | `cargo fmt -p vxapo-cli -p vxapo-protocol -- --check` | **must not use `--all`**, see below |
-| `vxapo-app` | `cargo fmt --manifest-path src-tauri/Cargo.toml -- --check` | root is not a Cargo package |
+| `vxapo-app` | none | no Rust code; the gate only checks comment discipline |
 
 ### The `vxapo-cli` boundary trap
 
