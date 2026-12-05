@@ -1,7 +1,7 @@
 # VxAPO Documentation
 
-VxAPO 的项目文档仓库，按主题维护 App / CLI / Driver 三层的引用规范、UI 设计规范
-与 DSP 配置设计。文档以**源码实读**为基准，修订时与对应仓库代码对齐。
+VxAPO 的项目文档仓库，按主题维护 App / CLI / Driver 三层的引用规范、UI 设计规范与 DSP 配置设计。
+文档以**源码实读**为基准，修订时与对应仓库代码对齐。
 
 ## 结构
 
@@ -14,10 +14,10 @@ VxAPO 的项目文档仓库，按主题维护 App / CLI / Driver 三层的引用
 
 ## 分层对齐
 
-App（决策与写配置）→ CLI（安装/卸载/注册表唯一入口）→ Driver（`audiodg` 内只读配置的
-实时 DSP）。三份引用规范共用同一 config 契约（`[[effects]]` TOML 模型）：
-参数键、数值边界（增益 `[-120,+48]`、31 段上限）、旧类型兼容映射
-（maximizer/leveler → compressor 等）、热重载 spec 指纹语义完全一致。
+App（决策与写配置）→ CLI（安装/卸载/注册表唯一入口）→ Driver（`audiodg` 内只读配置的实时 DSP）。
+三份引用规范共用同一 config 契约（`[[effects]]` TOML 模型）：参数键、数值边界（增益
+`[-120,+48]`、31 段上限）、旧类型兼容映射（maximizer/leveler → compressor 等）、热重载 spec
+指纹语义完全一致。
 
 ## 设计参考与致谢
 
