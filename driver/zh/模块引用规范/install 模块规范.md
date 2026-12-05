@@ -523,8 +523,9 @@ pub fn uninstall_endpoint(device_guid: &str) -> Result<()>;
    （**无条件写**——uninstall 恢复槽位必须用它把第三方 APO 写回；child GUID 只在保留时写，
    原值备份始终写）/ `AllowSilentBufferModification` / `DisableAutomaticAdjustment`（autoAdjust）/ `Version`
 5. 按模式写入 APO GUID（v8.9 EAPO 互斥语义 + REG_SZ 强制）：
-   - **槽位写 REG_SZ（GUID 字符串）**——EAPO 生态（RegistryHelper.h）与 Windows 音频枚举器读
-     槽位期望 REG_SZ；写 REG_BINARY 报「wrong type」导致 EAPO 无法枚举设备（2026-08-04 实证）
+   - **槽位写 REG_SZ（GUID 字符串）**——EAPO 生态（RegistryHelper.h）与 Windows
+     音频枚举器读槽位期望 REG_SZ；写 REG_BINARY 报「wrong type」导致 EAPO
+     无法枚举设备（2026-08-04 实证）
    - **删除非当前模式旧槽位，保留 EAPO「不动槽位」**：LfxGfx 删 SFX/MFX/EFX（Legacy 独占）；
      SfxMfx 删 LFX/GFX **保 EFX**；SfxEfx 删 LFX/GFX **保 MFX**（旧实现一律删非当前模式槽位 →
      SfxEfx 误删 MFX，蓝牙场景 MFX 与 EFX 冲突）
@@ -539,11 +540,10 @@ pub fn uninstall_endpoint(device_guid: &str) -> Result<()>;
 8. **接管 CAPX「设备默认效果」**（v9.0，`install/device/sysfx.rs`）：
    - 按设备实例 ID + JackSubType 定位 `HKLM\SYSTEM\...\DeviceClasses\...\Device Parameters\MSFX\N`
    - 微软 StreamEffectClsid（`,5`）→ VxAPO PreMix；删除 ModeEffectClsid（`,6`，避免微软 MFX 与 VxAPO PostMix 重复处理）
-   - **运行期自愈（v9.4）**：安装时接管只覆盖当时存在的模板；Windows 重新枚举/
-     重启后可能把微软 CAPX 重新灌回 `MSFX\N`。DLL `Initialize` 时对已装 VxAPO 的
-     端点再次调用 `ensure_takeover_for_endpoint`——只动微软 CLSID、不覆盖第三方、
-     幂等（无微软条目零写入）、失败仅降级日志；同时删除 DisableEnhancements /
-     Disable_SysFx 强制启用增强链。
+   - **运行期自愈（v9.4）**：安装时接管只覆盖当时存在的模板；Windows 重新枚举/ 重启后可能把微软
+     CAPX 重新灌回 `MSFX\N`。DLL `Initialize` 时对已装 VxAPO 的端点再次调用
+     `ensure_takeover_for_endpoint`——只动微软 CLSID、不覆盖第三方、幂等（无微软条目零写入）、
+     失败仅降级日志；同时删除 DisableEnhancements / Disable_SysFx 强制启用增强链。
    - 端点 FxProperties 残留的微软 `,6` 同样删除；原始值写入 VxAPO 安装信息区（`SysFxBackups`）
    - 卸载时恢复微软默认效果（优先用备份，无备份按 CAPX 默认值兜底）
 9. **重启 AudioSrv**（`install/audiodg::restart_audio_service`，EAPO 安装对齐）——
@@ -554,13 +554,12 @@ pub fn uninstall_endpoint(device_guid: &str) -> Result<()>;
 **卸载流程**（v8.5 补删键；v8.9 实现对齐——只删 VxAPO CLSID/删空才恢复/接管者不覆盖）：
 
 **卸载语义（2026-08-04 明确+实测）**：只卸载「能确定属于 VxAPO 的部分」，绝不碰其他 APO：
-0. **先停 AudioSrv**（`install/audiodg::stop_audio_service`）——作用**不是**解锁：
-   写/删 `FxProperties` 值只需句柄具备 `KEY_SET_VALUE`（`open_for_write` 即是），
-   2026-09-16 实测：音频播放中、DLL 已被 audiodg 加载、audiodg 持有点端时删槽位值
-   同样成功。真正的理由是 ① **释放 `vxapo_driver.dll` 模块映像**（audiodg 不退出则
-   紧随其后的重装/换 DLL 会因文件被占用而覆盖失败；NSIS `installer-hooks.nsh`
-   同样为此在安装/卸载前停服务）② 让本流程末尾的端点重启
-   （`pnputil /restart-device`）**立刻生效**（引擎会缓存端点 APO 链）
+0. **先停 AudioSrv**（`install/audiodg::stop_audio_service`）——作用**不是**解锁：写/删
+   `FxProperties` 值只需句柄具备 `KEY_SET_VALUE`（`open_for_write` 即是）， 2026-09-16 实测：
+   音频播放中、DLL 已被 audiodg 加载、audiodg 持有点端时删槽位值同样成功。真正的理由是 ① **释放
+   `vxapo_driver.dll` 模块映像**（audiodg 不退出则紧随其后的重装/换 DLL
+   会因文件被占用而覆盖失败；NSIS `installer-hooks.nsh` 同样为此在安装/卸载前停服务）②
+   让本流程末尾的端点重启（`pnputil /restart-device`）**立刻生效**（引擎会缓存端点 APO 链）
 1. 定位端点 FxProperties（不存在 → 视为未安装，返回成功）；**用 `open_for_write` 打开**
    （删除值需写权限；SAM_ALL 超权限在 MMDevices 端点键被拒 0x80070005）
 2. **只删 VxAPO 的 CLSID**：遍历 5 槽位，仅当槽位值 == VxAPO PRE/POST CLSID 才删除
@@ -685,10 +684,10 @@ pub fn wait_for_audiodg_exit(timeout_ms: u32) -> bool;
 `snapshots\{旧GUID}.json`）。本模块以**设备稳定身份**（端点历史 / 设备实例 ID / 硬件 ID）
 把旧记录匹配到当前活跃端点，并支持迁移/清理。
 
-**分层匹配（v9.24，2026-09-16 修复）**：Windows 大版本更新会重排端点 GUID，并可能把
-老端点键 `...\MMDevices\Audio\{Render|Capture}\{oldGuid}` **整体删除**——此时原本
-「读老端点键拿实例 ID」的配对路径失效，记录退化为 `unmatched`（实测 App 只剩清理出口，
-恢复逻辑不触发）。现按优先级分层匹配，命中来源写入 `matched_by`：
+**分层匹配（v9.24，2026-09-16 修复）**：Windows 大版本更新会重排端点 GUID，并可能把老端点键
+`...\MMDevices\Audio\{Render|Capture}\{oldGuid}` **整体删除**——此时原本「读老端点键拿实例 ID」
+的配对路径失效，记录退化为 `unmatched`（实测 App 只剩清理出口，恢复逻辑不触发）。
+现按优先级分层匹配，命中来源写入 `matched_by`：
 
 1. `endpoint_history`：老 GUID 出现在活跃端点的端点历史属性
    `{4b416b7d-8501-40c1-acfd-97aa9bdc17c8},1`（REG_MULTI_SZ，元素形如
@@ -782,22 +781,21 @@ pub fn migrate_install(
   `EndpointHistory`（REG_MULTI_SZ，小写带花括号）。它们**不参与** APO 加载——
   加载只看 `FxProperties` 槽位 `{d04e05a6-…},0/3/5/6/7`；该键仍只由 install 建、
   uninstall 整键删，语义不变。
-- 安装期由 `selector/operation.rs::write_child_apo_config` 写入身份值；迁移成功后
-  用活跃端点身份刷新，并把 `EndpointHistory` 写回并集（已落盘历史 ∪ 活跃端点历史 ∪
+- 安装期由 `selector/operation.rs::write_child_apo_config` 写入身份值；
+  迁移成功后用活跃端点身份刷新，并把 `EndpointHistory` 写回并集（已落盘历史 ∪ 活跃端点历史 ∪
   各旧 GUID ∪ 新 GUID，去重排序），使后续再次刷新 GUID 仍能认回同一设备。
 - 迁移前把会被覆盖的目标文件备份到 `_migration_backup\{target_guid}\`，
   `removed_guids` 记录被删除的旧 GUID，`warnings` 收集非致命问题（如 ACL 修复失败）。
 - `fix_config_acl` 用 `icacls` 给交互用户 SID `*S-1-5-4` 授予 Modify（目录递归 `(OI)(CI)M /T`）。
-- `stale migrate` **全程不停服**（2026-09-16 实测）：写/删端点 `FxProperties` 值只需
-  句柄具备 `KEY_SET_VALUE`（`RegKey::open_for_write` 即是），与 audiodg 是否持有点端
-  无关——在活动音频流上删除槽位值同样成功；历史 0x80070005 来自旧实现用 `SAM_ALL`
-  （含 CreateSubKey 位，ACL 未授予）或只读句柄打开该键。健康路径只写 ProgramData
-  文件与 `HKLM\SOFTWARE\VxAPO\Child APOs\*` 值，`config.toml` 也不会被"占用"
-  （DLL 一次性 `fs::read` + 目录通知热重载，App 一直用 tmp+rename 改写）。
-  修复分支（目标安装状态不健康 → `write_install_config` 改写槽位）在写完后**重启该端点**
-  （`audiodg::restart_endpoint_device`）让变更生效——引擎会缓存端点 APO 链，只改注册表
-  不会立刻重载（实测：删掉槽位值后新起的流仍加载旧 APO）。收尾统一调
-  `ensure_audio_service_running()`（已运行则幂等返回）。
+- `stale migrate` **全程不停服**（2026-09-16 实测）：写/删端点 `FxProperties` 值只需句柄具备
+  `KEY_SET_VALUE`（`RegKey::open_for_write` 即是），与 audiodg 是否持有点端无关——
+  在活动音频流上删除槽位值同样成功；历史 0x80070005 来自旧实现用 `SAM_ALL` （含 CreateSubKey
+  位，ACL 未授予）或只读句柄打开该键。健康路径只写 ProgramData 文件与
+  `HKLM\SOFTWARE\VxAPO\Child APOs\*` 值，`config.toml` 也不会被"占用" （DLL 一次性 `fs::read` +
+  目录通知热重载，App 一直用 tmp+rename 改写）。修复分支（目标安装状态不健康 →
+  `write_install_config` 改写槽位）在写完后**重启该端点** （`audiodg::restart_endpoint_device`）
+  让变更生效——引擎会缓存端点 APO 链，只改注册表不会立刻重载（实测：删掉槽位值后新起的流仍加载旧
+  APO）。收尾统一调 `ensure_audio_service_running()`（已运行则幂等返回）。
 - `copy_file` 的 `tmp → 目标` 替换带有限重试（5 次 × 50 ms，仅对
   ACCESS_DENIED/SHARING_VIOLATION/LOCK_VIOLATION 重试）——覆盖"不停服时 rename
   恰好撞上 DLL 读取"的微秒级窗口，避免一次瞬时共享冲突让整次迁移硬失败。
@@ -830,8 +828,8 @@ pub fn migrate_install(
 - `normalize_endpoint_history` / `merge_endpoint_history`：解析、去重、排序。
 
 **实现要点**：
-- `read_endpoint_identity` 缺失值一律降级为空值（不返回错误），保证扫描不因单台设备
-  属性异常而整体失败。
+- `read_endpoint_identity` 缺失值一律降级为空值（不返回错误），
+  保证扫描不因单台设备属性异常而整体失败。
 - 身份值一律写成**值**而非子键：`stale.rs::copy_values` 迁移时只搬值。
 - 新增/读取身份**不改变** APO 加载：加载只看 `FxProperties` 槽位。
 

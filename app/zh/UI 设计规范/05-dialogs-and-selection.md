@@ -5,28 +5,28 @@
 使用 Radix Dialog。基础类名：
 
 - `.vx-dialog-overlay`：`position:fixed; inset:0; background:rgba(10,13,18,0.45); z-index:60`，
-  **再压一层 `backdrop-filter: blur(2px)`**（含 `-webkit-` 前缀）：背后的曲线/卡片退成色块，视线落到
-  弹窗上。2px 只求「脱焦」，不要往上加——再大就把底下的界面糊成一团。
-  **进出场都走 CSS 动画**（`[data-state="open"]` / `[data-state="closed"]`，时长见 06 动效表）：
-  这两段动画是 Radix 退场的唯一支点，改成 `transition`、或在 closed 状态下不给动画，
-  元素会被立刻卸载，退场就看不见了。
+  **再压一层 `backdrop-filter: blur(2px)`**（含 `-webkit-` 前缀）：背后的曲线/卡片退成色块，
+  视线落到弹窗上。2px 只求「脱焦」，不要往上加——再大就把底下的界面糊成一团。 **进出场都走 CSS
+  动画**（`[data-state="open"]` / `[data-state="closed"]`，时长见 06 动效表）：这两段动画是
+  Radix 退场的唯一支点，改成 `transition`、或在 closed 状态下不给动画，元素会被立刻卸载，
+  退场就看不见了。
 - `.vx-dialog-content`：居中，`width:min(420px, calc(100vw - 48px))`，背景 `var(--card)`，
   边框 `1px solid var(--border)`，圆角 20px，阴影取 `var(--modal-shadow)`，四层：
   `inset 0 0 0 1px var(--dsw-alias-border-inverted)`、`0 0 1px 0 rgba(0,0,0,.2)`、
   `0 0 4px 0 rgba(0,0,0,.02)`、`0 8px 20px 0 rgba(0,0,0,.08)`。设计稿写的是
   `inset 1px solid …`——`solid` 是 border 的语法，box-shadow 里没有它；该 token 当前值为 `transparent`，
   所以那圈内描边不显形，留着是为了跟设计稿的 token 对齐（改 token 就能显出来）。
-- **最长那层为什么是 20px 而不是设计稿的 32px**：这套浅 alpha 的梯度在 8bit 输出下会被量化成等值带。
-  实测（平底色、1× 比例，沿底边向下采样像素）：`0 12px 32px 0.08` 时整条投影只走 9 个色阶、台阶间隔
-  4–5px，肉眼就是「断层」；改成 `0 8px 20px 0.08` 后**落差不变**（同样 125→134，轻重没变），但铺开
-  距离从 24px 收到 16px，台阶间隔缩到 2–3px，色带基本看不见。
-  **不要**改用加大 alpha 的办法消台阶——那会整体加重；这是与设计稿的一处有意偏离（设计工具的画布
-  精度更高，稿子上看不出这个量化）。另外压暗层的 `blur(2px)` 会抹平背景纹理，等于把色带的「掩护」
-  也去掉了，所以这个偏离是必要的。
-  深浅两套取值都放在 `theme.css` 的 `:root` 里（深色换 `--shadow-ink` 并提权：浅色那 0.08 的黑在深底上
-  看不见），`dark.css` 不再单独写一套几何，避免两处各写一份。
-  **`theme-transition` 里的透明版必须与它逐层同构**（层数/偏移/模糊一致、只有颜色透明），
-  否则 `box-shadow` 无法插值，主题切换时阴影会跳变而不是淡入。
+- **最长那层为什么是 20px 而不是设计稿的 32px**：这套浅 alpha 的梯度在 8bit
+  输出下会被量化成等值带。实测（平底色、1× 比例，沿底边向下采样像素）：`0 12px 32px 0.08`
+  时整条投影只走 9 个色阶、台阶间隔 4–5px，肉眼就是「断层」；改成 `0 8px 20px 0.08`
+  后**落差不变**（同样 125→134，轻重没变），但铺开距离从 24px 收到 16px，台阶间隔缩到 2–3px，
+  色带基本看不见。 **不要**改用加大 alpha 的办法消台阶——那会整体加重；
+  这是与设计稿的一处有意偏离（设计工具的画布精度更高，稿子上看不出这个量化）。另外压暗层的
+  `blur(2px)` 会抹平背景纹理，等于把色带的「掩护」也去掉了，所以这个偏离是必要的。
+  深浅两套取值都放在 `theme.css` 的 `:root` 里（深色换 `--shadow-ink` 并提权：浅色那 0.08
+  的黑在深底上看不见），`dark.css` 不再单独写一套几何，避免两处各写一份。 **`theme-transition`
+  里的透明版必须与它逐层同构**（层数/偏移/模糊一致、只有颜色透明），否则 `box-shadow` 无法插值，
+  主题切换时阴影会跳变而不是淡入。
 - 头部 `.vx-dialog-head`、标题 `.vx-dialog-title`、关闭 `.vx-dialog-close`、正文 `.vx-dialog-body`。
 
 ## 2. 设置弹窗
@@ -75,12 +75,13 @@
   - 名称 `.vx-text-input`：默认取当前框选内容的推导名，可为空（保存时回退占位名）。
   - 配色 `.preset-swatches`：24 色固定色盘（`SWATCHES`）。
     - 色块 `.preset-swatch`：24×24px 圆，边框 2px transparent。
-    - 选中 `.preset-swatch.active`：**环画在盘面之外**——`--swatch-ring: var(--swatch-hover,
-      var(--text-primary))` + `box-shadow: 0 0 0 2px var(--swatch-ring)`。**不要**用点亮
-      `border-color` 的方式做环：色块是 `<button>`，UA 默认 `box-sizing: border-box`，那 2px 边框
-      画在 24px 盒**内**，不透明时会把底下的背景吃掉一圈——盘面直径 24 → 20，观感就是
-      「选中之后圆圈变小了」（踩过）。改外圈后盘面尺寸不变（实测选中/未选中盘面同为 22px）。
-      原来那圈 `0 0 0 2px var(--card)` 隔离环同时撤掉：它与弹窗底色同色，本来就不起分离作用。
+    - 选中 `.preset-swatch.active`：**环画在盘面之外**——
+      `--swatch-ring: var(--swatch-hover, var(--text-primary))` +
+      `box-shadow: 0 0 0 2px var(--swatch-ring)`。**不要**用点亮 `border-color` 的方式做环：
+      色块是 `<button>`，UA 默认 `box-sizing: border-box`，那 2px 边框画在 24px 盒**内**，
+      不透明时会把底下的背景吃掉一圈——盘面直径 24 → 20，观感就是「选中之后圆圈变小了」（踩过）。
+      改外圈后盘面尺寸不变（实测选中/未选中盘面同为 22px）。原来那圈 `0 0 0 2px var(--card)`
+      隔离环同时撤掉：它与弹窗底色同色，本来就不起分离作用。
     - **深色下这圈环要再压深一档**（覆盖写在 `dark.css`，只换 `--swatch-ring` 的颜色，几何仍在
       `cards.css`）：
       `--swatch-hover` 是 L 0.45 的加深变体，浅色下压亮底很清楚，但深色下它与填充（L 0.6）**差得不够**，
@@ -130,22 +131,23 @@
 - **工具栏尺寸要参与"内缩 8px"的夹取**（与卡片同一个 `TOOLBAR_EDGE = 8`）：横向
   `clamp(cx, 8 + w/2, bodyW − 8 − w/2)`、纵向同理。所以尺寸必须是**真实值**：`ResizeObserver`
   之外还要在挂上时用 `getBoundingClientRect()` **同步量一次**——RO 回调要等下一次布局，
-  只靠它的话首次落位会按兜底尺寸（`280×64`）算，而通道选择器（复制到声道）把工具栏拉宽到
-  远超兜底值，右边界算得太靠右、浮窗直接顶出内缩线，下一帧才飞回来。
-  RO 也必须**盯元素本身**、不拿 `selectedIds.length > 0` 之类做 deps：工具栏要等 `selGeom`
+  只靠它的话首次落位会按兜底尺寸（`280×64`）算，而通道选择器（复制到声道）
+  把工具栏拉宽到远超兜底值，右边界算得太靠右、浮窗直接顶出内缩线，下一帧才飞回来。 RO
+  也必须**盯元素本身**、不拿 `selectedIds.length > 0` 之类做 deps：工具栏要等 `selGeom`
   算出来才挂载（`selGeom` 是被动 effect 的产物，比那一轮 layout effect 晚），按布尔量做 deps
-  会在元素还不存在时跑一次、`el` 为 null 直接 return，之后再也不会重跑，尺寸就永久停在兜底值
-  ——表现为"刷新后**首次**框选出界、取消一次再框选就正常"（退场动画期间旧元素还挂着，
-  effect 那时才补上 RO）。踩过。
+  会在元素还不存在时跑一次、`el` 为 null 直接 return，之后再也不会重跑，尺寸就永久停在兜底值 ——
+  表现为"刷新后**首次**框选出界、取消一次再框选就正常"（退场动画期间旧元素还挂着， effect
+  那时才补上 RO）。踩过。
 - 玻璃（浅色）：底色交给 `.sel-toolbar::before`（`--glass-bg` =
   `color-mix(in srgb, color-mix(in srgb, var(--card) 80%, var(--border)) 50%, transparent)`），
   `backdrop-filter: blur(calc(var(--glass-blur) * var(--glass-t))) saturate(1.1) contrast(0.55) brightness(1.38)`
   （`--glass-blur` 浅色 `12px`、深色 `8px`，深色另覆盖 `--glass-bg` / `--glass-shadow`）；
   投影 `--glass-shadow` 随底衬一起淡；边框透明——描边由外侧环带承担。
-- **淡入淡出走 `--glass-t`（0→1），不用 opacity**：面板的 `backdrop-filter` 在祖先 `opacity < 1` 时会被
-  浏览器整组降级，观感是「高斯模糊等淡入结束才出现」。`--glass-t` 注册为 `<number>` 才能被 transition
-  插值：挂载后下一帧加 `.is-in`，`180ms ease-out` 渐变；模糊半径、`::before` 底衬、内容透明度全部由它驱动。
-  内容须 `position:relative; z-index:1` 压在底衬之上（伪元素是定位元素，否则会盖住文字）。
+- **淡入淡出走 `--glass-t`（0→1），不用 opacity**：面板的 `backdrop-filter` 在祖先
+  `opacity < 1` 时会被浏览器整组降级，观感是「高斯模糊等淡入结束才出现」。`--glass-t` 注册为
+  `<number>` 才能被 transition 插值：挂载后下一帧加 `.is-in`，`180ms ease-out` 渐变；模糊半径、
+  `::before` 底衬、内容透明度全部由它驱动。内容须 `position:relative; z-index:1`
+  压在底衬之上（伪元素是定位元素，否则会盖住文字）。
 - 高光带同样跟随：`.fx-toolbar::after`（顶/底/侧向 conic 高光）`opacity = var(--ring-op) * var(--glass-t)`
   （`--ring-op` 浅色 `0.4` / 深色 `0.8`）；`.fx-toolbar::before`（内渗模糊层）`opacity: var(--glass-t)`。
 - 退出：`usePresence()` 等 `180ms` 跑完再 `safeToRemove()` 卸载——染色 canvas 是独立图层，

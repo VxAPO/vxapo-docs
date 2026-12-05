@@ -198,11 +198,11 @@ pub fn evaluate_buffer(flags: APO_BUFFER_FLAGS, allow_silent_buffer: bool) -> (B
 | Silent | true | Process | **内容按全零处理，不读残留**（v9.15：SILENT 标志权威，对齐 EAPO C11） |
 | Valid | 任意 | Process | 正常处理 |
 
-> **v9.15 修订（脏静音缓冲）**：引擎在流切换/静音时可能发 `BUFFER_SILENT` 但复用
-> 上一帧缓冲——内存残留的是**本 APO 上一帧输出**。若把残留内容当真处理，输出会再
-> 作为下一帧输入形成自我反馈爆音（日志实证输出峰值 17–95401 倍满刻度）。因此
-> SILENT 输入在**去交织前按全零填充**（绝不读取内容），链状态照常衰减，输出强制
-> 清零 + `BUFFER_SILENT`；`is_silent` 内容判定仅对 VALID 输入生效。
+> **v9.15 修订（脏静音缓冲）**：引擎在流切换/静音时可能发 `BUFFER_SILENT` 但复用上一帧缓冲——
+> 内存残留的是**本 APO 上一帧输出**。若把残留内容当真处理，
+> 输出会再作为下一帧输入形成自我反馈爆音（日志实证输出峰值 17–95401 倍满刻度）。因此 SILENT
+> 输入在**去交织前按全零填充**（绝不读取内容），链状态照常衰减，输出强制清零 + `BUFFER_SILENT`；
+> `is_silent` 内容判定仅对 VALID 输入生效。
 
 ---
 
@@ -852,9 +852,9 @@ pub trait Filter: Send + Sync + std::fmt::Debug {
 ```
 
 > **`is_in_place` 与 `process_audio` 快路径（E1）**：全链 `is_in_place() == true` 时，
-> 去交织工作缓冲 `temp_buffers` 既是链输入又是链输出——无需在滤波器间插入任何
-> 中间副本（现有流程天然满足零拷贝）。链中存在 `false` 滤波器时才需额外的
-> 输入保护缓冲。当前所有内置滤波器（含 Delay 环形缓冲、Convolution 骨架）
+> 去交织工作缓冲 `temp_buffers` 既是链输入又是链输出——
+> 无需在滤波器间插入任何中间副本（现有流程天然满足零拷贝）。链中存在 `false`
+> 滤波器时才需额外的输入保护缓冲。当前所有内置滤波器（含 Delay 环形缓冲、Convolution 骨架）
 > 均可安全声明 `true`。
 ```
 
@@ -1115,8 +1115,8 @@ pub mod index {
 
 #### 工厂注册（v9.11 已删除，历史参考）
 
-> 以下 EAPO 风格命令语法（`AuralEnhancer:` / `Reverb:` / `Maximizer:` / `Wide:`）与
-> 工厂注册顺序均不再存在；现行配置为 TOML `[[effects]]`，效果器与参数见本节 4.22。
+> 以下 EAPO 风格命令语法（`AuralEnhancer:` / `Reverb:` / `Maximizer:` / `Wide:`）
+> 与工厂注册顺序均不再存在；现行配置为 TOML `[[effects]]`，效果器与参数见本节 4.22。
 
 ```rust
 /// 创建默认工厂列表（19 个，按优先级排序）。
@@ -1189,8 +1189,8 @@ pub fn short_smoothing_length(sample_rate: u32) -> u32;     // sample_rate / 100
 > 与 EqualizerAPO 对齐。理由：
 > - 过渡窗口内每帧双链处理（双处理模型），10ms 使 CPU 峰值最短、RT 稳定性最好
 > - 10ms 升余弦已被 EAPO 多年验证无听感跳变
-> - **"乱切也无所谓"**——过渡够短、开销够小，频繁配置变更不再构成负担
-> 原 `short_smoothing_length`（10ms）与新的默认值合并为同一公式，保留为别名以便语义区分。
+> - **"乱切也无所谓"**——过渡够短、开销够小，频繁配置变更不再构成负担原
+>   `short_smoothing_length`（10ms）与新的默认值合并为同一公式，保留为别名以便语义区分。
 
 /// 交织格式缓冲区混合：output = old × (1 - factor) + new × factor
 ///

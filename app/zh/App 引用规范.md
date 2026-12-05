@@ -8,8 +8,8 @@
 > + `CLI 引用规范.md` / `overview/项目概览.md` / driver `配置与DSP设计.md`。
 > **外壳**：Electron 44 单轨（`electron/main.mjs` 主进程 + `electron/preload.cjs`，经 `window.vxapo` 桥通信）；Tauri 已移除。
 >
-> **最近修订**：2026-09-12 —— 按 app/driver/cli 三仓库当前代码回填旧 GUID 残留横幅与
-> 迁移/清理、轮询与缓存策略、组件/hook 清单与后端命令表。
+> **最近修订**：2026-09-12 —— 按 app/driver/cli 三仓库当前代码回填旧 GUID 残留横幅与迁移/清理、
+> 轮询与缓存策略、组件/hook 清单与后端命令表。
 
 ---
 
@@ -231,26 +231,25 @@ UI 操作（增删频段/改参数/切换 enabled/应用预设/语义强度）
 ### 4.3 派生规则（实际实现）
 
 - `buildToml`：输出 `version = 1` / `enabled` / `[meta]` / `[[effects]]`（type="peq" 或非 PEQ
-  效果器）；PEQ 块额外写 `crossover_hz = 200` 与通道模式下的 `channels`。
-  **写盘收口**：数值写出前按 driver 范围夹取——band 三键（fc/gain_db/q）经
-  `clampBandParam`（与 `finite_range` 同口径：NaN/非法回默认，越界含 ±Infinity 夹到边界），
-  效果器数值参数经 `clampToSpec`（按 `EFFECT_PARAM_SPECS` min/max 夹取、非有限回 spec 默认，
-  compressor.ratio 仍先 `toDriverParam` 换算再夹）。driver `finite_range` 对单值越界是
-  **拒收整份配置**（降级 passthrough、EQ 整体失效），故输入框失焦收口之外写盘再兜一层，
-  覆盖去抖保存中途、语义写回、归一化写 preamp（`-filterPeak` 可超出 +48）与手改回写等
-  所有落盘路径；范围内值原样写出。未知键原样带出（去留由 driver `check_keys` 决定）。
-- **输入框收口**：调音卡片的数字输入框为**非受控**（`NumInput`：defaultValue +
-  失焦同步）。type=number 的键入中间态（"-"、清空）在浏览器里读出为空串，受控回写会把
-  `Number("")=0` 顶进输入框——负号打不进来、清空会归零；因此键入期间不回写 DOM、不提交
-  store（解析失败的中间态一律丢弃），键入过程中允许临时越界（不打断输入）。失焦
-  （或回车触发 blur）时按输入框 min/max（与 `BAND_LIMITS`/`clampBandParam` 同口径）把值
-  夹回 driver 范围并回显，仅与 store 不一致才回写——非法/空输入退回原值（效果器卡退回
-  显示域 `clamped` 并回写 store），未改动的字段不触发 markDirty。聚焦期间外部值（滑块、
-  回读）不同步进输入框；`poll()` 在数字输入框聚焦期间跳过回读——写盘夹取后磁盘值可能暂
-  与输入中的半截值不同，回读会打断键入，失焦收口后再恢复。
-  **显示精度**：显示与失焦收口都按 `precision` 收敛——Hz 类频率（`fc` / `tune_hz` /
-  `crossover_hz` / `low_cut_hz`）一律整数（失焦四舍五入入 store），其余参数至多 2 位
-  小数（driver 全精度默认值如 1.76993 不会暴露在输入框里，首次失焦即规整落盘）。
+  效果器）；PEQ 块额外写 `crossover_hz = 200` 与通道模式下的 `channels`。 **写盘收口**：
+  数值写出前按 driver 范围夹取——band 三键（fc/gain_db/q）经 `clampBandParam`（与 `finite_range`
+  同口径：NaN/非法回默认，越界含 ±Infinity 夹到边界），效果器数值参数经 `clampToSpec`（按
+  `EFFECT_PARAM_SPECS` min/max 夹取、非有限回 spec 默认， compressor.ratio 仍先 `toDriverParam`
+  换算再夹）。driver `finite_range` 对单值越界是 **拒收整份配置**（降级 passthrough、EQ
+  整体失效），故输入框失焦收口之外写盘再兜一层，覆盖去抖保存中途、语义写回、归一化写
+  preamp（`-filterPeak` 可超出 +48）与手改回写等所有落盘路径；范围内值原样写出。
+  未知键原样带出（去留由 driver `check_keys` 决定）。
+- **输入框收口**：调音卡片的数字输入框为**非受控**（`NumInput`：defaultValue + 失焦同步）。
+  type=number 的键入中间态（"-"、清空）在浏览器里读出为空串，受控回写会把 `Number("")=0`
+  顶进输入框——负号打不进来、清空会归零；因此键入期间不回写 DOM、不提交
+  store（解析失败的中间态一律丢弃），键入过程中允许临时越界（不打断输入）。失焦（或回车触发
+  blur）时按输入框 min/max（与 `BAND_LIMITS`/`clampBandParam` 同口径）把值夹回 driver
+  范围并回显，仅与 store 不一致才回写——非法/空输入退回原值（效果器卡退回显示域 `clamped` 并回写
+  store），未改动的字段不触发 markDirty。聚焦期间外部值（滑块、回读）不同步进输入框；`poll()`
+  在数字输入框聚焦期间跳过回读——写盘夹取后磁盘值可能暂与输入中的半截值不同，回读会打断键入，
+  失焦收口后再恢复。 **显示精度**：显示与失焦收口都按 `precision` 收敛——Hz 类频率（`fc` /
+  `tune_hz` / `crossover_hz` / `low_cut_hz`）一律整数（失焦四舍五入入 store），其余参数至多 2
+  位小数（driver 全精度默认值如 1.76993 不会暴露在输入框里，首次失焦即规整落盘）。
 - `parseConfigWithTail`：解析 PEQ 块与非 PEQ 效果器；首个未知效果器起保留为 `tail`，
   保存时原样拼回。
 - `applyPreset`：检查 31 频段上限后按当前语言/声道插入预设频段。
@@ -441,8 +440,8 @@ export interface MigrationReport {
 9. **滚动条自绘**：原生滚动条隐藏（`os-scroll`），overlay 滚动条不占布局宽度；
    只在真实用户滚动（滚轮/触摸/拖圆头）时出现，停止 1.2s 自动淡出（0.25s 过渡）；
    设备切换先淡出不硬消失。
-10. **旧 GUID 残留**：由 `StaleInstallBanner` 在选中设备页提示；迁移/清理/ACL 修复一律
-    经提权 CLI `stale` 子命令，App 不自行搬文件或改权限。
+10. **旧 GUID 残留**：由 `StaleInstallBanner` 在选中设备页提示；迁移/清理/ACL 修复一律经提权
+    CLI `stale` 子命令，App 不自行搬文件或改权限。
 
 ---
 

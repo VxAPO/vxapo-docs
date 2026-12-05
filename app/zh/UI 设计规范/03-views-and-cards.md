@@ -8,15 +8,15 @@
   `.is-exiting`（绝对定位让出文档流）演完平移，再以 `display:none` 收起。不再使用
   `AnimatePresence` 的挂载/卸载——避免反复重建 31 张参数卡 DOM 造成的首帧尖峰。
 - `.view-stage`：`display:flex; flex-direction:column; gap:22px`。
-- 两个视图的**可见块判据同源**：`lib/filters.visibleBlockFor`（通道模式开＝当前声道，无声道标识的块归
-  首声道；关＝回退首声道）。语义视图**不再是**「非通道模式全部显示」——那样关掉通道选择器时会把别的声道的
-  卡也画出来（随后又随合并消失，见 04 第 7 节）。
+- 两个视图的**可见块判据同源**：`lib/filters.visibleBlockFor`（通道模式开＝当前声道，
+  无声道标识的块归首声道；关＝回退首声道）。语义视图**不再是**「非通道模式全部显示」——
+  那样关掉通道选择器时会把别的声道的卡也画出来（随后又随合并消失，见 04 第 7 节）。
 - 切换编排由 `useViewAnimation` 负责：记录旧滚动位置 → 锁 `.view-stack` 高度 →
-  平移结束（`VIEW_SLIDE_MS = 320ms`，按定时器对齐，不等动画回调）的那一刻立即开始
-  高度收窄过渡（`cubic-bezier(0.22,1,0.36,1)` 先快后慢；时长按高度差缩放
+  平移结束（`VIEW_SLIDE_MS = 320ms`，按定时器对齐，不等动画回调）
+  的那一刻立即开始高度收窄过渡（`cubic-bezier(0.22,1,0.36,1)` 先快后慢；时长按高度差缩放
   `260ms + 2ms/px`，上限 `VIEW_COLLAPSE_MS = 800ms`，差值 < 4px 直接对齐不播动画）；
-  收窄终点是**新视图的自然高度**（`min-height` 只在大于内容高度时影响渲染高度，终点给 0 会让小高度差看起来像瞬移）；
-  滚动条长度在过渡期间取 max(旧内容, 新内容)，避免先变短再变长。
+  收窄终点是**新视图的自然高度**（`min-height` 只在大于内容高度时影响渲染高度，终点给 0
+  会让小高度差看起来像瞬移）；滚动条长度在过渡期间取 max(旧内容, 新内容)，避免先变短再变长。
 
 ## 2. 卡片网格
 
@@ -45,20 +45,18 @@
 每行 `.band-param-row`：`display:flex; align-items:center; gap:8px`。
 
 - 标签 `.band-param-label`：`var(--text-weak)`，12px。
-- 滑块 `.gs-root`（Radix Slider 封装，圆头 `--thumb` + 描边 `--gs-thumb-border`；
-  禁用态 `--gs-thumb-disabled`）带 `margin-right:4px`：满值时 16px thumb 的圆心在
-  轨道右缘、向外探出 8px，正好吃掉行 gap 会贴住输入框——补 4px 只拉大
-  「进度条右端 → 输入框」的间距，label 侧不动（2px 时 thumb 的 hover 描边
-  仍会外扩压到输入框，故加到 4px）。
-- 输入框 `.gain-input`：宽 56px，高 22px，圆角 8px，边框 `1px solid var(--border)`，
-  背景 `var(--card)`，文字 `var(--text-primary)`，右对齐。
-  **值保护（`NumInput`，非受控）**：键入期间不回写 DOM、不入 store——type=number 的
-  中间态（"-"、清空）浏览器读出为空串，受控回写会把 `Number("")=0` 顶进框里，负号打不
-  进来；失焦/回车时把值夹回 driver 范围（fc 20..20000、gain −30..30、q 0.1..12）并回显，
-  仅与 store 不一致才回写，空/非法输入退回原值；聚焦期间外部值不同步。
-  **精度**：显示与失焦收口按 `precision` 收敛——Hz 频率（fc/tune_hz/crossover/low_cut）
-  一律整数，其余至多 2 位小数（输入框不暴露长浮点默认值）。写盘前还有一层
-  夹取兜底（见 `App 引用规范` §4.3）。语义视图头部的频率输入框 `.fc-num` 同口径。
+- 滑块 `.gs-root`（Radix Slider 封装，圆头 `--thumb` + 描边 `--gs-thumb-border`；禁用态
+  `--gs-thumb-disabled`）带 `margin-right:4px`：满值时 16px thumb 的圆心在轨道右缘、向外探出
+  8px，正好吃掉行 gap 会贴住输入框——补 4px 只拉大「进度条右端 → 输入框」的间距，label
+  侧不动（2px 时 thumb 的 hover 描边仍会外扩压到输入框，故加到 4px）。
+- 输入框 `.gain-input`：宽 56px，高 22px，圆角 8px，边框 `1px solid var(--border)`，背景
+  `var(--card)`，文字 `var(--text-primary)`，右对齐。 **值保护（`NumInput`，非受控）**：
+  键入期间不回写 DOM、不入 store——type=number 的中间态（"-"、清空）浏览器读出为空串，
+  受控回写会把 `Number("")=0` 顶进框里，负号打不进来；失焦/回车时把值夹回 driver 范围（fc
+  20..20000、gain −30..30、q 0.1..12）并回显，仅与 store 不一致才回写，空/非法输入退回原值；
+  聚焦期间外部值不同步。 **精度**：显示与失焦收口按 `precision` 收敛——Hz
+  频率（fc/tune_hz/crossover/low_cut）一律整数，其余至多 2 位小数（输入框不暴露长浮点默认值）。
+  写盘前还有一层夹取兜底（见 `App 引用规范` §4.3）。语义视图头部的频率输入框 `.fc-num` 同口径。
 - focus-visible：`border-color: var(--card-accent, var(--brand)); box-shadow: 0 1px 3px rgba(15,23,42,0.1)`。
   描边色**跟随卡片组色**（与 `.band-card.enabled.sem-group` 的外圈同一套 token），
   无组卡回落 `--brand`；深色下换成 `--card-accent-dark`（见 `dark.css`）。

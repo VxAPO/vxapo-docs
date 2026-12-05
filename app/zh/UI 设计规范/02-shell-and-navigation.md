@@ -52,12 +52,11 @@
 
 类名：`.seg.view-seg`（样式在 `styles/curve.css`），外层是 `.view-seg-zone`。
 
-- **居中与死区都由 `.view-seg-zone` 负责**：`position:absolute; left:50%; top:50%;
-  transform:translate(-50%,-50%); display:inline-flex; padding:8px`。它**不挂** `data-app-drag-region`，
-  并显式 `-webkit-app-region: no-drag`（见 `styles/curve.css` 的 `.view-seg-zone`）：Electron/Chromium
-  的 app-region 按「区域」命中测试，顶栏子树默认都算拖拽区，只有显式 no-drag 才能让点歪到控件
-  四周这 8px 圈上时事件落在容器上、不误触发标题栏的双击最大化/还原（死区内也不再能拖着窗口
-  移动，这是有意的取舍）。
+- **居中与死区都由 `.view-seg-zone` 负责**：
+  `position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); display:inline-flex; padding:8px`。它**不挂** `data-app-drag-region`，并显式 `-webkit-app-region: no-drag`（见
+  `styles/curve.css` 的 `.view-seg-zone`）：Electron/Chromium 的 app-region 按「区域」命中测试，
+  顶栏子树默认都算拖拽区，只有显式 no-drag 才能让点歪到控件四周这 8px 圈上时事件落在容器上、
+  不误触发标题栏的双击最大化/还原（死区内也不再能拖着窗口移动，这是有意的取舍）。
 - `.seg.view-seg` 自身只是 `position:relative`（给 `.seg-thumb` 当包含块）＋盒模型与配色。
 - 容器：`display:flex; align-items:center; gap:4px; height:26px;
   border:1px solid var(--border); border-radius:9999px; background:transparent`。
@@ -100,11 +99,12 @@
   背景 `var(--card)`，边框 `1px solid color-mix(in srgb, var(--preset-accent, var(--brand)) 55%, var(--border))`。
 - 结构：左侧 8px 圆点 `.preset-dot`（背景组色）+ `.preset-name`（组名 `.p-group` 加粗组色 +
   gap 8px + 组副标题 `.p-sub` 12px `--text-weak`）+ 右侧“已添加” `.preset-added`（12px 弱文本）。
-- **深色映射**：圆点、描边、组名三处都取 `var(--preset-accent-dark, var(--preset-accent, …))`
-  ——与调音卡片的 `--card-accent-dark` 同一口径。`presetCardStyle()` 早就把深色基础色注入
+- **深色映射**：圆点、描边、组名三处都取 `var(--preset-accent-dark, var(--preset-accent, …))` ——
+  与调音卡片的 `--card-accent-dark` 同一口径。`presetCardStyle()` 早就把深色基础色注入
   `--preset-accent-dark` 了，深色下必须取用，否则预设 pill 会停在亮色上、与卡片不一致（踩过）。
-  覆盖写在 `dark.css`，选择器带 `:not(.disabled)`：`.preset-pill.disabled` 那几条灰色态是浅/深
-  共用的，特异性一旦被盖过，禁用态就会重新染上彩色。自定义侧 `.preset-pill.custom` 共用同一套。
+  覆盖写在 `dark.css`，选择器带 `:not(.disabled)`：`.preset-pill.disabled`
+  那几条灰色态是浅/深共用的，特异性一旦被盖过，禁用态就会重新染上彩色。自定义侧
+  `.preset-pill.custom` 共用同一套。
 - hover：`box-shadow: var(--hover-shadow); transform: translateY(-1px)`；圆点 `scale(1.25)`。
 - 已使用 `.disabled`：`border-color: var(--border)`，圆点/组名转 `--text-weak`，禁用 hover 浮起。
 

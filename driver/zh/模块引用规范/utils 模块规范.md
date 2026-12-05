@@ -17,8 +17,8 @@ utils/
 
 ### 8.1 （原 `utils/align.rs`：已删除）
 
-> **2026-10-02 删除。** 原 `align.rs` 提供 `AlignedBuffer` / `SIMD_ALIGN` 的自定义
-> 对齐分配。删除理由（实测）：
+> **2026-10-02 删除。** 原 `align.rs` 提供 `AlignedBuffer` / `SIMD_ALIGN` 的自定义对齐分配。
+> 删除理由（实测）：
 >
 > 1. **生产路径零消费者**——`AlignedBuffer` / `SIMD_ALIGN` 仅出现在其自身 `mod tests`；
 >    `pipeline/**` 对它的引用数为 0。

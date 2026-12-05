@@ -39,8 +39,8 @@ config/
   `[[effects]]`（`name`/`group` 为 APP 元数据）；
 - `ChainModel`（`pipeline/dsp/model.rs`）：纯 DSP 语义模型（类型、参数、
   `enabled`、`channels`），无 APP 元数据；
-- 转换（`FileModel → ChainModel`，含范围/段数/声道名校验）是 **config 层
-  职责**；依赖方向保持 `config → pipeline/dsp`。
+- 转换（`FileModel → ChainModel`，含范围/段数/声道名校验）是 **config 层职责**；依赖方向保持
+  `config → pipeline/dsp`。
 
 **Schema（v1）**：
 
@@ -67,18 +67,19 @@ q = 1.0
 `channels = ["FL", "FR"]` 限定作用声道（缺省全部）。旧 `maximizer` / `leveler`
 类型与旧参数键被接受但忽略，映射为 `compressor` 默认参数。
 
-**校验**：未知 type / 未知键 / 不适用字段 / 缺必填键 / 超范围 / PEQ 段数
-不在 [1, 31] / 声道名重复或不存于设备 → 整文件解析失败，保留旧链。
+**校验**：未知 type / 未知键 / 不适用字段 / 缺必填键 / 超范围 / PEQ 段数不在 [1, 31] /
+声道名重复或不存于设备 → 整文件解析失败，保留旧链。
 
 > **段数上限按块计（v9.x 现状，勿写成「全局合计 ≤ 31」）**：单块 1–31；**声道未声明**的块共享
-> 31 段预算（`unscoped 'peq' bands count 32 exceeds max 31`）；**声明声道**的块按声道各自 31 段
-> （`channel 'L' peq bands count 32 exceeds max 31`）——因此 `L 20 + R 20` 合法，跨声道合计可超 31。
-> 依据：`config/model/tests.rs`——`total_peq_band_cap_enforced`（未声明声道共享预算，报
+> 31 段预算（`unscoped 'peq' bands count 32 exceeds max 31`）；**声明声道**的块按声道各自 31
+> 段（`channel 'L' peq bands count 32 exceeds max 31`）——因此 `L 20 + R 20` 合法，
+> 跨声道合计可超 31。依据：`config/model/tests.rs`——
+> `total_peq_band_cap_enforced`（未声明声道共享预算，报
 > `unscoped 'peq' bands count 32 exceeds max 31`）、`per_channel_peq_band_cap`（按声道各自 31，
 > `L 20 + R 20` 通过、单声道 32 报 `channel 'L' peq bands count 32 exceeds max 31`）、
 > `band_count_out_of_range_rejected`（单块 32 段报 `out of range [1, 31]`）、
-> `single_band_peq_accepted`（单块下限 1 段合法）。App 侧 `addBand` / `applyPreset` 按同一口径
-> 校验：未开通道选择器按整设备计数，开启后按当前声道计数。
+> `single_band_peq_accepted`（单块下限 1 段合法）。App 侧 `addBand` / `applyPreset`
+> 按同一口径校验：未开通道选择器按整设备计数，开启后按当前声道计数。
 
 **指纹与热重载**：spec 指纹 = `EffectConfig::spec()`（DSP 字段稳定序列化，
 `name`/`group`/`meta` 不参与）；watcher 监控 `config.toml`。

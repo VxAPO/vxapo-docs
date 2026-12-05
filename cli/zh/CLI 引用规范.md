@@ -147,8 +147,9 @@ child 委托链完整验证需真实 audiodg + 已注册 APO（P0-6 遗留，CLI
 
 ### Phase A：依赖接入 + 诊断增强（P0-7 前置）
 
-1. **Cargo.toml 增加 vxapo-driver 依赖**（path = `../vxapo-driver`）——CLI 由独立 winreg 枚举改为
-   经 `install::device::info::enumerate_devices` 统一枚举（去除自实现 endpoint.rs 的重复逻辑）
+1. **Cargo.toml 增加 vxapo-driver 依赖**（path = `../vxapo-driver`）——CLI 由独立 winreg
+   枚举改为经 `install::device::info::enumerate_devices` 统一枚举（去除自实现 endpoint.rs
+   的重复逻辑）
 2. **status/list 命令**：调用 `enumerate_devices` 展示设备列表 + `is_installed`/`is_disabled`/
    `installed_version`/安装模式/5 槽位值（**标注哪些槽位被接管**）
 3. **槽位失守检测接入（v8.5 产品意图）**：CLI 启动 / 切换设备时，检测 `DeviceInfo.install_mode`
@@ -225,8 +226,8 @@ resolve_device(device_ref) -> (device_guid, device_name, connection_name)
    - **卸载时**：对比**仍用最开始的基线**（非卸载前重照）——展示「卸载是否恢复原状/清除了什么」；
      **快照只在「下一次重新安装」时才替换**为新基线（新安装前重照）
 5. **回滚**：`snapshot restore` **基于卸载**——经 `uninstall_endpoint` 清空 5 槽位 + 删除
-   childApoPath 键（非逐值还原基线；完整恢复走 `install` 全量路径）；driver Transaction 已保证
-   失败自动回滚（注册表级）
+   childApoPath 键（非逐值还原基线；完整恢复走 `install` 全量路径）；driver Transaction
+   已保证失败自动回滚（注册表级）
 6. **保留现有 `[x]` 注册表转储 + 诊断**：regdump/reg 辅助保留（调试工具价值）
 
 ### Phase D：P1 扩展（预留，不改 P0-7 主链）
