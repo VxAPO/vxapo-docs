@@ -4,7 +4,7 @@ This document defines **code formatting** for the VxAPO repositories. There is o
 **formatting is not a human decision.**
 
 This document fixes the outcome of the format policy and is the long-term reference; the
-original plan file is archived in a local archive directory outside the repository.
+original plan file `vxapo-format-policy-plan.md` stays at the workspace root.
 
 ---
 
