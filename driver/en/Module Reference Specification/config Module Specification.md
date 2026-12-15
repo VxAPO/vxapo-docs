@@ -283,12 +283,12 @@ pub enum WatchEvent {
 /// deleted and recreated; a directory is naturally robust).
 /// **Thread model (v7.10)**: `ConfigWatcher` does **not** spawn its own thread — it only
 /// manages the notification handle + blocking wait API. The thread is created and driven
-/// by the caller (`object/apo.rs::start_watcher`, 7.1.9): loop `wait_and_handle()`;
-/// `DirectoryChanged` triggers `hot_reload` (7.1.18). Dedup window 10 ms (aligned with
-/// EAPO: after FindNextChangeNotification, WaitFor(1, 10 ms) merges the editor's
-/// "write temp file + rename" notifications). Exit: shutdown_event set →
-/// `wait_and_handle` returns false → the caller's thread exits (SetEvent + join at
-/// UnlockForProcess; v7.9 lifetime follows the lock period).
+/// by the caller (`object/apo/reload.rs::start_watcher`, 7.1.9): loop `wait_event()`;
+/// `DirectoryChanged` (directory change or reload request) triggers `hot_reload_impl` (7.1.18).
+/// Dedup window 10 ms (aligned with EAPO: after FindNextChangeNotification, WaitFor(1, 10 ms)
+/// merges the editor's "write temp file + rename" notifications). Exit: shutdown_event set
+/// (or notify handle invalid) → `wait_event` returns `Shutdown` → the caller's thread exits
+/// (SetEvent + join at UnlockForProcess; v7.9 lifetime follows the lock period).
 pub struct ConfigWatcher { ... }
 
 impl ConfigWatcher {
@@ -296,10 +296,23 @@ impl ConfigWatcher {
     /// - watch_dir: the watched **directory** (e.g. `C:\ProgramData\VxAPO\{GUID}`),
     ///   not the config.toml file itself
     /// - shutdown_event: externally owned exit event (held by the APO instance;
-    ///   SetEvent at UnlockForProcess → wait_and_handle returns false → the caller joins
+    ///   SetEvent at UnlockForProcess → `wait_event` returns `Shutdown` → the caller joins
     ///   its thread)
+    /// - reload_event: reload-request event (auto-reset; RT-side `signal_reload` sets it to
+    ///   wake the wait)
     /// If `FindFirstChangeNotificationW` fails (e.g. directory missing), the notify handle
-    /// is invalid and `wait_and_handle` immediately returns false (equivalent to no watch).
+    /// is invalid and `wait_event` immediately returns `Shutdown` (equivalent to no watch).
+    ///
+    /// **Caller wiring (object 7.1.9 start_watcher)**:
+    ///   spawn thread → loop `wait_event()`:
+    ///   1. FindFirstChangeNotificationW(watch_dir, TRUE, FILE_NAME | LAST_WRITE)
+    ///   2. WaitForMultipleObjects(shutdown_event | notify_handle | reload_event) — event-driven
+    ///   3. directory change (directory-level, no file name) or reload_event set → `DirectoryChanged`
+    ///      → call hot_reload_impl; only shutdown/invalid handle returns `Shutdown`
+    ///   4. FindNextChangeNotification + WaitForMultipleObjects(10 ms) dedup; reset failure rebuilds
+    ///      the notify handle, and only if the rebuild also fails returns `Shutdown` (never spins)
+    ///   5. loop (spec-fingerprint short-circuit + reloading guard); while pending, use
+    ///      `wait_event_timeout(250ms)` retrying on `DirectoryChanged`/`Timeout` and exiting on `Shutdown`
     pub fn new(watch_dir: PathBuf, shutdown_event: HANDLE, reload_event: HANDLE) -> Self;
 
     /// The notification handle (for caller-side validity checks).

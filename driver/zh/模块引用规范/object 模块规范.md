@@ -178,7 +178,7 @@ pub struct ApoObject {
     /// 原子状态机（Created → Initialized → Locked）。
     pub(crate) state_cell: StateCell,
     /// 核心运行时状态（双链过渡、缓冲区、规格指纹）。
-    /// Arc<Mutex>：spawn 的线程可克隆它（hot_reload 独立访问）。
+    /// Arc<Mutex>：spawn 的线程可克隆它（hot_reload_impl 独立访问）。
     pub(crate) mutex: Arc<Mutex<ApoObjectInner>>,
     /// 延迟采样数（控制线程写；GetLatency 读——v8.3 起实际未用：
     /// GetLatency 委托给子 APO 或返回 0）。
@@ -203,9 +203,10 @@ pub struct ApoObject {
 
 impl ApoObject {
     pub fn new(clsid: GUID) -> Self { /* ref_count::increment(); ... */ }
-    /// 配置热重载（watcher 回调）。委托给模块级 hot_reload_impl
-    /// （共享 Arc 字段；以 Arc::as_ptr(&mutex) 作为稳定诊断地址，代替 &ApoObject）。
-    pub fn hot_reload(&self);
+    /// 请求 watcher 线程补做一次待处理重载（RT 侧调用）。只做原子读 + `SetEvent`
+    /// （零分配、零锁、零 I/O；0 句柄跳过）。重载解析本体是模块级
+    /// `reload.rs::hot_reload_impl`，只在 watcher 线程执行（非 RT）。
+    pub(crate) fn signal_reload(&self);
 }
 impl Drop for ApoObject { /* 先停 watcher 并 join，再关闭 reload_event 一次；最后 ref_count::decrement() */ }
 
@@ -223,15 +224,15 @@ pub struct ApoObjectInner {
     pub temp_buffer_old: Vec<f32>,
     pub temp_buffer_new: Vec<f32>,
     pub pending_reload: bool,
-    /// 加载中标志（R2/v6.9，EAPO loadSemaphore 对齐）：过渡完成后 APOProcess
-    /// 触发一次的 hot_reload 会将此置回 false；期间新变更请求被忽略，
-    /// 避免 pending_reload 被连续变更覆盖。
+    /// 加载中标志（R2/v6.9，EAPO loadSemaphore 对齐）：解析在途期间新变更请求
+    /// 被忽略，避免 pending_reload 被连续变更覆盖；`hot_reload_impl` 以
+    /// `ReloadingClear` RAII 在任意提前返回路径复位。
     pub reloading: bool,
     /// 生效配置指纹（v7.9，P0-4 配置变更检测）——
     /// **当前正在生效的音频处理链的 filter_spec 有序序列**（config 6.1 定义）。
     /// - LockForProcess：建立基线（本次解析产出）
-    /// - hot_reload：解析成功后**立即**更新（与 current_chain 指向新链同步）
-    /// - 过渡在途时不变更（hot_reload 阻塞退出，无竞态）
+    /// - hot_reload_impl：解析成功后**立即**更新（与 current_chain 指向新链同步）
+    /// - 过渡在途时不变更（hot_reload_impl 记 pending 并返回，无竞态）
     /// - UnlockForProcess / Reset：清空（重新 Lock 重新建基线）
     /// 类型：`Vec<config::parser::FilterSpec>`（FilterSpec = String）。
     pub active_spec: Vec<String>,
@@ -240,14 +241,15 @@ pub struct ApoObjectInner {
 
 > **R1（退役链，v6.9）**：过渡完成帧 RT 线程只做 `inner.retired_chain = inner.outgoing_chain.take()`——
 > 移动 Box 所有权（零析构）。`current_chain = next` 后，旧链在 `retired_chain` 挂起，
-> 由**控制线程**（下一次 hot_reload / UnlockForProcess / Reset 的锁内）统一 `drop`。
+> 由**控制线程**（下一次 hot_reload_impl / UnlockForProcess / Reset 的锁内）统一 `drop`。
 > 这是 EAPO `previousConfig` 槽的本质：把 RT 线程的析构开销与竞态窗口完全消除。
 
-> **R2（阻塞式重载，v6.9，EAPO 信号量对齐）**：hot_reload 检测到
-> `transition.is_some()` 时**直接返回不构建**（不再先 parse_file 后排队）——与 EAPO
-> `loadSemaphore` 一致：过渡期间不加载，过渡完成后 APOProcess 触发一次重载。
-> `reloading` 标志确保同一个过渡周期内至多触发一次；消除了排队式的重复解析、
-> pending_reload 覆盖漏洞与额外标志保护。
+> **R2（阻塞式重载，v6.9，EAPO 信号量对齐）**：`hot_reload_impl` 检测到
+> `transition.is_some()` 或 `reloading` 时**直接返回不构建**（不再先 parse_file 后排队）——与 EAPO
+> `loadSemaphore` 一致：过渡期间不加载。过渡完成帧 RT 侧只置 `pending_reload = true` 并调用
+> `signal_reload()` 唤醒 watcher 线程；watcher 线程在待重载期间以 `wait_event_timeout(250ms)`
+> 等事件或超时后重试 `hot_reload_impl`。`reloading` 标志确保同一时刻至多一次解析在途；
+> 消除了排队式的重复解析与 pending_reload 覆盖漏洞。
 > 在 10ms 过渡窗口下，"阻塞到过渡完成的解析延迟"完全可忽略（调用方决策，R2 理由）。
 
 ```rust
@@ -460,7 +462,7 @@ fn Initialize(&self, cb_data_size: u32, pby_data: *mut u8) -> HRESULT {
     //    d. 目录不存在 → std::fs::create_dir_all 创建（失败 → 回退 DEFAULT_CONFIG_PATH）
     //    e. config.toml 不存在 → 写入默认 passthrough（空文件或仅注释行）
     // 6. 记录 config_path（watcher **不在 Initialize 启动**——v7.9 修订：
-    //    此时未锁定（无 current_chain/active_spec），hot_reload 无处放新链；
+    //    此时未锁定（无 current_chain/active_spec），hot_reload_impl 无处放新链；
     //    watcher 改在 LockForProcess 末尾启动（7.1.9），生命周期随锁定周期）
     // 7. self.config_path = path；返回 S_OK
 }
@@ -472,16 +474,20 @@ fn Initialize(&self, cb_data_size: u32, pby_data: *mut u8) -> HRESULT {
 > - **事件驱动**（v7.8，`config 6.2`）：`FindFirstChangeNotificationW` + `WaitForMultipleObjects`
 >   阻塞等待，替代旧 2000ms 轮询——延迟 10ms 级、无空闲 CPU
 > - **去重窗口 10ms**（v7.8，对齐 EAPO + 旧框架 Note 72）：编辑器「写临时文件 + rename」的多次通知在 10ms 内合并——但**内容未变的变更（注释/空白/重存）经 spec 比对短路跳过**（7.1.18）
-> - **事件触发 → `hot_reload`（7.1.18）**：目录级通知**不提供具体文件名**（`FindFirstChangeNotificationW`
->   语义限制），不做逐文件过滤；hot_reload 内 128KB 闸门 + spec 指纹比对决定是否真正切换
+> - **事件触发 → `hot_reload_impl`（7.1.18）**：目录级通知**不提供具体文件名**（`FindFirstChangeNotificationW`
+>   语义限制），不做逐文件过滤；`hot_reload_impl` 内 128KB 闸门 + spec 指纹比对决定是否真正切换
 > - **生命周期随锁定周期（v7.9 修订）**：`LockForProcess` 末尾**启动**（7.1.9）、
 >   `UnlockForProcess` **停止**（7.1.10，`SetEvent` + join）；unlocked 期间无音频流，
 >   配置更新无意义，重新 Lock 必然重读 config 建立新基线——unlocked 期间的变更在重新 Lock 时自然生效
 > - **退出**：APO 实例持有 `shutdown_event`，UnlockForProcess 时 `SetEvent` + join watcher 线程
-> - `ConfigWatcher` 由 `ApoObject.watcher` 字段持有（`Option<ConfigWatcher>`），生命周期与锁定周期一致
-> - **防自旋（v9.4）**：`FindNextChangeNotification` 重置失败 → 关闭句柄并标记无效，
->   循环干净退出（等效不监控），**绝不无限重载**；`hot_reload` 内部 128KB 闸门 +
+> - `watcher_state`（线程句柄 + shutdown_event）与 `reload_event` 由 `ApoObject` 持有，
+>   生命周期与对象一致；watcher 线程借用这些句柄，线程退出时 `ConfigWatcher` Drop 关闭通知句柄
+> - **防自旋（v9.4）**：`FindNextChangeNotification` 重置失败 → 尝试重建通知句柄，重建也失败则
+>   返回 `Shutdown` 干净退出（等效不监控），**绝不无限重载**；`hot_reload_impl` 内部 128KB 闸门 +
 >   spec 指纹比对决定是否真正切换
+> - **待重载节拍（0b652be）**：`pending_reload` 且过渡未结束时，watcher 线程用
+>   `wait_event_timeout(250ms)` 等事件或节拍到期重试；过渡结束帧由 RT 侧 `signal_reload`
+>   立即唤醒，目录事件与 shutdown 同样立即唤醒
 > - **v9.15 简化（回归 EAPO 语义）**：移除 v9.4 的 (mtime,size) 文件级预检/去重表与实验性进程级
 >   `RELOAD_LOCK` 串行锁/try 变体——每实例独立重载 + 10ms 去重 + spec
 >   指纹短路（内容未变直接跳过，不重建链）；消除对象地址复用撞旧去重条目、 Unlock join
@@ -610,7 +616,7 @@ fn LockForProcess(&self, num_input, pp_inputs, num_output, pp_outputs) -> HRESUL
     inner.pending_reload = false;
     inner.reloading = false;      // R2：新锁定周期无加载在途
     // v7.9：active_spec 建立基线（当前生效链的配置指纹）。
-    // 此后 hot_reload 与此基线比较决定是否真正切换。
+    // 此后 hot_reload_impl 与此基线比较决定是否真正切换。
     inner.active_spec = spec_chain;
 
     // 写入两个原子延迟值
@@ -628,14 +634,14 @@ fn LockForProcess(&self, num_input, pp_inputs, num_output, pp_outputs) -> HRESUL
 
     // v7.9（P0-4）：LockForProcess 末尾**启动 watcher**（事件驱动热重载）。
     // - 启动时机：此处而非 Initialize——此刻 state=Locked、
-    //   config_path/current_chain/active_spec 三件套就绪，hot_reload 回调时
+    //   config_path/current_chain/active_spec 三件套就绪，hot_reload_impl 运行时
     //   所有依赖必存在，杜绝"未锁定时新链无处放"分支。
     // - 前置 I/O 已完成：Initialize 的目录创建/默认 config 写入不会触发 watcher 空转。
     // - 对齐 EAPO：startMonitorThread() 在 LockForProcess 内调用。
     // - watch_dir = config_path 父目录（C:\ProgramData\VxAPO\{GUID}，v8.9）；
     //   shutdown_event 由 APO 实例持有（UnlockForProcess 时 SetEvent + join）。
-    // - 启动失败：降级（watcher=None，仅日志），不阻塞锁定——配置热重载失效但音频链路正常。
-    //   （v7.10 实现缺口确认：start_watcher 接线属执行端 P0-4 剩余项，见 7.1.9 注）
+    // - 启动失败：降级（不启动线程，仅日志），不阻塞锁定——配置热重载失效但音频链路正常。
+    //   watcher 启动由 object/apo/reload.rs::start_watcher 承担（见 7.1.9 注）。
     // v9.4：PostMix 直通实例跳过 watcher（无配置可热重载，避免双实例重复解析）。
     if !self.is_postmix && let Err(e) = self.start_watcher() {
         self.logger.log(LogLevel::Warn, &format!("LockForProcess: watcher start failed: {e}"));
@@ -644,32 +650,39 @@ fn LockForProcess(&self, num_input, pp_inputs, num_output, pp_outputs) -> HRESUL
 }
 ```
 
-> **`start_watcher` 定义（v7.10 补充，P0-4 外部驱动模型——config 6.2 澄清）**：
-> `ConfigWatcher` **不自启线程**（config 6.2 v7.10）；本方法负责**创建线程并驱动**：
+> **`start_watcher` 定义（实现见 `object/apo/reload.rs`，外部驱动模型）**：
+> `ConfigWatcher` **不自启线程**（config 6.2）；`reload::start_watcher(apo)` 负责**创建线程并驱动**：
 >
 > ```rust
-> /// 启动 watcher 线程（外部驱动模型）。
+> /// 启动 watcher 线程（外部驱动模型；幂等：已有线程则直接返回）。
 > ///
-> /// 1. 创建 shutdown_event 句柄（CreateEventW，初始非触发态）
-> /// 2. 创建 ConfigWatcher::new(watch_dir = config_path 父目录, shutdown_event)
-> /// 3. spawn watcher 线程：
+> /// 1. 读取 ApoObject 持有的 reload_event（0 = 创建失败 → 记录告警并放弃启动），
+> ///    ResetEvent 清除上一周期残留置位
+> /// 2. 创建 shutdown_event（CreateEventW，manual-reset，初始非触发态）
+> /// 3. 创建 ConfigWatcher::new(watch_dir = config_path 父目录, shutdown_event, reload_event)
+> ///    通知句柄无效（目录不存在等）→ 关闭 shutdown_event，记录告警并降级返回
+> /// 4. spawn watcher 线程：
 > ///    loop {
-> ///        if !watcher.wait_and_handle() { break; }   // shutdown_event 置位 → false → 退出
-> ///        self.hot_reload();                          // 目录变更 → 热重载（spec 短路 + R2 闸门处理）
+> ///        if watcher.wait_event() == WatchEvent::Shutdown { break; }  // shutdown/句柄失效 → 退出
+> ///        loop {
+> ///            hot_reload_impl(&cfg, &inner, clsid, obj_ptr);          // 目录变更或 reload_event → 重载
+> ///            if !inner.lock().pending_reload { break; }
+> ///            match watcher.wait_event_timeout(PENDING_RETRY_WAIT_MS) {  // 250ms 节拍
+> ///                WatchEvent::Shutdown => return,
+> ///                WatchEvent::DirectoryChanged | WatchEvent::Timeout => {} // 继续重试
+> ///            }
+> ///        }
 > ///    }
-> ///    // 线程退出：shutdown_event 已置位；调用方负责 join
-> /// 4. 存入 self.watcher = Some(watcher)  // 线程句柄 + shutdown_event 由 ApoObject 持有（字段扩展）
-> /// 5. 失败（目录不存在/句柄创建失败）→ 返回 Err，调用方降级（watcher=None，仅日志）
+> ///    // 线程退出：watcher 已 move 进线程，Drop 关闭 notify_handle
+> /// 5. 将 shutdown_event 与线程句柄存入 apo.watcher_state（Arc<Mutex<WatcherState>>）
 > ///
-> /// 启动失败不阻塞锁定——配置热重载失效但音频链路正常（7.1.9 共识，v7.9）。
-> fn start_watcher(&self) -> Result<(), VxApoError>;
+> /// 重载事件归 ApoObject 所有（new 创建、Drop 关闭），本函数重置并借用句柄。
+> /// 启动失败不阻塞锁定——配置热重载失效但音频链路正常（7.1.9 共识）。
+> pub(crate) fn start_watcher(apo: &ApoObject_Impl) -> Result<()>;
 > ```
 >
-> **注意（v7.10 执行端反馈①）**：v7.9 伪代码已写「LockForProcess 末尾启动 watcher」，
-> 但执行端实现报告遗留「apo.rs 尚未创建 watcher 线程」——**属执行端 P0-4 剩余项**（ApoObject
-> 需新增 `watcher: Option<ConfigWatcher>` + `shutdown_event: HANDLE` +
-> `watcher_thread: Option<JoinHandle>` 字段，并接线上述 start_watcher/stop_watcher）。
-> 规范本文件已完备，执行端补做后回归。
+> **RT 侧不调用 `start_watcher` / `hot_reload_impl`**：过渡完成帧只置 `pending_reload = true`
+> 并调用 `signal_reload()`（仅原子读 + `SetEvent`）唤醒 watcher 线程。
 ```
 
 ---
@@ -710,31 +723,33 @@ fn UnlockForProcess(&self) -> HRESULT {
     // v7.9（P0-4）：**停止 watcher**（生命周期随锁定周期，7.1.8 约定）。
     // unlocked 期间无音频流，配置热重载无意义；重新 Lock 必然重读 config
     // 建立新基线，unlocked 期间的变更在重新 Lock 时自然生效。
-    // stop_watcher（SetEvent + join + close）：停 watcher 并关闭其线程与事件句柄。
+    // stop_watcher（stop_watcher_state：take → SetEvent → join → CloseHandle）：
+    // 停 watcher 线程并关闭本次锁周期创建的 shutdown 事件；reload_event 归 ApoObject 所有。
     drop(inner);
     self.stop_watcher();
     S_OK
 }
 ```
 
-> **`stop_watcher` 定义（v7.10 补充，P0-4 外部驱动模型）**：
-> `ConfigWatcher::shutdown` 不 join 线程（config 6.2 v7.10）——join 由本方法负责：
+> **`stop_watcher` 定义（实现见 `object/apo/reload.rs::stop_watcher` → `stop_watcher_state`）**：
+> `ConfigWatcher` 的 Drop 只关闭通知句柄，不 join 线程——join 由停止路径负责：
 >
 > ```rust
-> /// 停止 watcher 线程并释放资源。
+> /// 停止 watcher 线程并释放本次周期资源。
 > ///
-> /// 1. SetEvent(shutdown_event)            → wait_and_handle 返回 false → 线程循环退出
-> /// 2. join(watcher_thread)                → 确保线程已退出（无泄漏）
-> /// 3. watcher.shutdown()                  → FindCloseChangeNotification + CloseHandle
-> /// 4. 清空字段（watcher=None / thread=None / event 由 ApoObject 持有者 CloseHandle）
+> /// 1. 锁内 take 出 shutdown_event 与线程句柄，释放 watcher_state 锁
+> /// 2. SetEvent(shutdown_event)     → wait_event / wait_event_timeout 返回 Shutdown → 线程退出循环
+> /// 3. join(watcher_thread)         → 确保线程已退出（线程内 watcher Drop 关闭 notify_handle）
+> /// 4. CloseHandle(shutdown_event)  → 释放本次周期创建的事件；reload_event 仍归 ApoObject
 > ///
-> /// 幂等：watcher 为 None（未启动/启动失败）时直接返回，不 panic。
-> fn stop_watcher(&mut self);
+> /// 幂等：状态中无线程（未启动/启动失败/已停止）时直接返回，不 panic。
+> pub(crate) fn stop_watcher_state(state: &Mutex<WatcherState>);
 > ```
 >
-> **线程退出时序**：`SetEvent` → 线程内 `wait_and_handle` 观察到 shutdown → 返回 false →
-> 线程自行退出 → 调用方 `join` 回收。不存在 RT 竞态（watcher 线程为控制路径，
-> 与 APOProcess 无共享状态；hot_reload 自身有 R2 闸门 + mutex 保护）。
+> **线程退出时序**：`SetEvent(shutdown_event)` → 线程内 `wait_event`（或待重载期间
+> `wait_event_timeout`）观察到 `Shutdown` → 退出循环 → 调用方 `join` 回收 → `CloseHandle`。
+> 不存在 RT 竞态：解析/分配/取锁都在 watcher 线程执行，RT 侧只置 `pending_reload` 并
+> `signal_reload()`；`hot_reload_impl` 自身有 R2 闸门 + mutex 保护。
 
 ---
 
@@ -827,25 +842,23 @@ fn apo_process_inner(&self, input_props, output_props, params: &ProcessParams) {
         }
         output_props[0].u32BufferFlags = APO_BUFFER_FLAGS::Valid;
 
-        // 过渡完成（v7.6 修订，P0-3 实现对齐①）：
+        // 过渡完成帧（R1 + RT 唤醒）：
         // - 旧链移入退役槽（R1，仅移动所有权零析构，控制线程锁内统一 drop）
-        // - 触发重载时**不**先置 `reloading=true`——`reloading` 表示"正在解析中"
-        //   （hot_reload 自己会置位）；若先置 true 再调 hot_reload，短锁检查
-        //   `reloading==true` 会直接 return → 延迟重载被自己拦截。
+        // - 清 transition、写回 temp 缓冲；RT 路径只置 pending_reload 并调用
+        //   signal_reload() 唤醒 watcher 线程（解析/分配/取锁都在 watcher 线程完成）。
         // - 防御 pending 残留但 transition 已被清空（无混合器）→ 直接复制输入到输出
-        //   （bypass，APO 契约：每帧必须写输出）+ 旧链退役 + 可重载则补重载。
+        //   （bypass，APO 契约：每帧必须写输出）+ 旧链退役 + 同样置 pending_reload/signal_reload。
         // - advance() 返回 None（过渡已达上限）→ 按 factor=1.0（纯新链）输出。
         if finished {
             // R1：旧链移入退役槽（零析构），控制线程锁内统一析构。
             inner.retired_chain = outgoing.take();
             inner.transition = None;
-            // R2 修正：保持 pending 语义，直接触发（不置 reloading）。
-            if pending && !inner.reloading {
-                inner.pending_reload = false;
-                drop(inner);
-                self.hot_reload();
-                return;
+            // RT 只保留 pending 并唤醒 watcher；不在实时线程解析/分配/取锁。
+            if pending {
+                inner.pending_reload = true;
+                self.signal_reload();
             }
+            return;
         }
     } else {
         // 正常模式
@@ -1063,85 +1076,50 @@ fn GetInputChannelCount(&self, p_count: *mut u32) -> HRESULT {
 
 ---
 
-#### 7.1.18 `hot_reload`（由 watcher 回调，后台线程）
+#### 7.1.18 `hot_reload`（`reload.rs::hot_reload_impl`，仅在 watcher 线程执行）
+
+**实现位置（源码核实）**：模块级函数 `object/apo/reload.rs::hot_reload_impl(config_path, inner, clsid, obj_ptr)`；
+`ApoObject` 不暴露 `hot_reload` 方法，RT 侧只调用 `signal_reload()` 唤醒 watcher 线程。
+函数入口 `rt_require_non_rt!("hot_reload_impl")`——取锁、文件 I/O、分配均不得在实时线程执行。
 
 ```rust
-fn hot_reload(&self) {
-    // 1. 若已有过渡在途或正在加载——阻塞式退出（R2/v6.9，EAPO 信号量对齐）。
-    //    过渡期间不构建新链；过渡完成后由 APOProcess 触发下一次 hot_reload。
-    {
-        let lock = self.mutex.lock().unwrap();
-        if lock.transition.is_some() || lock.reloading {
-            return;
-        }
-    }
-
-    // 2. 文件大小闸门（v7.9，P0-4）：config 超过 128KB 拒绝读取——
-    //    控制线程 IO 安全上限；主文件与每个 Include 子文件**逐文件**判定
-    //    （config 6.1 parse_file_with_spec 内统一执行，此处为提前短路）。
-    //    正常 config.toml < 1KB；超限视为异常文件，保留当前链 + 日志告警。
-    if std::fs::metadata(&self.config_path).map(|m| m.len() > MAX_CONFIG_FILE_SIZE).unwrap_or(false) {
-        self.logger.log(LogLevel::Error, "hot_reload: config exceeded 128KB — keeping old chain");
-        return;
-    }
-
-    // 3. 锁外解析配置（不持有 mutex）。此刻保证无过渡在途。
-    //    v7.9：parse_file_with_spec → (滤波器列表, spec chain) 双返回。
-    let current_ctx = { self.mutex.lock().unwrap().pipeline_context.clone() };
-    let (filters, new_spec) = match self.config_parser.parse_file_with_spec(&self.config_path, &current_ctx) {
-        Ok(result) => result,
-        Err(_) => {
-            // v7.9：解析失败 = 整体失败（语法错误 / Include 失败 / 任一文件
-            // 超 128KB）→ **保留旧链、不更新 active_spec**（v7.8 对齐 EAPO：
-            // log::warn + 返回）。仅 LockForProcess 首次加载失败才建空链直出。
-            self.logger.log(LogLevel::Error, "hot_reload: config parse failed — keeping old chain");
-            return;
-        }
-    };
-    {
-        let inner = self.mutex.lock().unwrap();
-        // 4. spec 指纹短路（v7.9，P0-4）：与 active_spec 逐项比较——
-        //    相同 → 配置实质未变（注释/空白/重存/无关目录文件变更），
-        //    跳过，不构建新链、不触发过渡、日志 debug。
-        if new_spec == inner.active_spec {
-            log::debug!("hot_reload: config unchanged — skip");
-            return;
-        }
-    }
-
-    // 5. 构建新链（锁外）
-    let mut new_chain = Chain::new();
-    for f in filters {
-        if let Err(_) = new_chain.add_filter(f) {
-            self.logger.log(LogLevel::Error, "hot_reload: add_filter failed");
-            return;
-        }
-    }
-    new_chain.initialize(current_ctx.sample_rate, &get_channel_names(current_ctx.channel_mask));
-
-    // 6. 短锁内交换（仅交换指针）
-    let mut inner = self.mutex.lock().unwrap();
-    if inner.transition.is_some() {
-        // 竞态兜底：解析期间可能已有新过渡启动，退回阻塞。
-        inner.pending_reload = true;
-        return;
-    }
-    // v7.9：**构建成功即更新 active_spec**（与 current_chain 指向新链同步，
-    // 避免"过渡完成忘记更新"记忆负担；过渡期间 hot_reload 阻塞退出无竞态）。
-    inner.active_spec = new_spec;
-
-    let old = std::mem::replace(&mut inner.current_chain, Box::new(new_chain));
-    // 旧链进 outgoing（过渡窗口内由 RT 双处理）；
-    // 过渡完成后 APOProcess 将其移入 retired_chain（R1），控制线程统一析构。
-    inner.outgoing_chain = Some(old);
-    inner.transition = Some(SmoothingProvider::new(
-        default_smoothing_length(inner.pipeline_context.sample_rate),
-    ));
-    inner.pending_reload = false;
-    inner.reloading = false;
-    // 当前过渡在途；下次变更由 APOProcess 过渡完成后触发（reloading 防覆盖）。
+fn hot_reload_impl(
+    config_path: &Arc<Mutex<String>>,
+    inner: &Arc<Mutex<ApoObjectInner>>,
+    clsid: GUID,
+    obj_ptr: usize,
+) {
+    // 1. 短锁检查（R2/v6.9，EAPO 信号量对齐）：
+    //    transition 在途或 reloading → 不构建新链。
+    //    - 过渡已完成（counter >= length）但未被清掉 → 清陈旧 transition 后继续本次解析
+    //    - 否则 pending_reload = true（仅首次从无到有时写 RELOAD pending(transition) 诊断），
+    //      返回由 watcher 线程待重载节拍重试。
+    //    空闲 → reloading = true（ReloadingClear RAII 保证所有提前返回路径复位）。
+    //
+    // 2. 锁外解析：ConfigParser::new().parse_file_with_spec(&config_path, &dsp_ctx)
+    //    → (filters, new_spec)；128KB 逐文件闸门在 parse 内统一执行。
+    //    Err（解析失败/Include 失败/超限）→ 保留旧链、不更新 active_spec，写 warn 日志 + 诊断。
+    //
+    // 3. spec 指纹短路（短锁读取 active_spec 与 new_spec 逐项比较）：
+    //    相同 → 记 RELOAD spec-same（debug 日志），跳过构建与过渡。
+    //
+    // 4. 锁外构建新链：add_filter × N + initialize(sample_rate, channel_names)；
+    //    add_filter 失败 → 保留旧链并返回。
+    //
+    // 5. 短锁交换（仅指针交换）：
+    //    解析期间已有新过渡启动 → pending_reload = true 并返回；
+    //    否则 active_spec = new_spec，current_chain/outgoing_chain 交换，
+    //    transition = Some(SmoothingProvider::new(default_smoothing_length(...)))，
+    //    pending_reload = false，reloading = false，同步 last_lock_key；
+    //    旧链由过渡完成帧移入 retired_chain，控制线程锁内统一析构。
+    //    锁外写 RELOAD applied 诊断（含 filters/spec 计数）。
 }
 ```
+
+> **触发与重试**：watcher 线程 `wait_event()` 返回 `DirectoryChanged`（目录变更或 RT 侧
+> `signal_reload` 置位 reload_event）后调用 `hot_reload_impl`；若返回后 `pending_reload`
+> 仍为 true，则用 `wait_event_timeout(250ms)` 等待事件或节拍到期并重试，直到无待重载
+> 或收到 `Shutdown`。RT 侧不直接调用本函数。
 
 > **解析失败语义（v7.9 修订，P0-4）**：`parse_file_with_spec` 返回 `Err`（语法错误 /
 > Include 失败 / 任一文件超 128KB）→ **整体解析失败 → 保留旧链、不更新 active_spec**

@@ -59,11 +59,10 @@ vxapo-app/
 
 ### 2.2 Current conclusions
 
-- The **Electron main process** (`electron/main.mjs` + `electron/ipc.mjs`) registers 23 commands via
+- The **Electron main process** (`electron/main.mjs` + `electron/ipc.mjs`) registers 22 commands via
   `ipcMain.handle`: config read/write (including fingerprint-checked reads), device list,
   install/uninstall (with rollback), stale-GUID list/migrate/cleanup/ACL repair, export, Explorer
-  reveal, language read/write, window show and window controls, the first-frame notification
-  `app_ready` and theme setting `set_theme`. The only IPC channel is the preload-exposed
+  reveal, language read/write, window show and window controls, and theme setting `set_theme`. The only IPC channel is the preload-exposed
   `window.vxapo` bridge (`invoke` / `listen`).
 - The frontend is split into `components / hooks / lib / data / styles`; business state lives in `App.tsx` and hooks; components are controlled.
 - Implemented: device enumeration, config read/write with 300 ms auto-save debounce, 2 s external
@@ -192,8 +191,7 @@ src/
 | `list_stale_installs` | read-only `vxapo-cli stale list --json` → `StaleInstall[]` |
 | `migrate_stale_install` / `cleanup_stale_install` / `repair_stale_acl` | elevated CLI `stale migrate` / `cleanup` / `fix-acl`: migrate stale GUIDs, clean up orphans, repair config ACL |
 | `export_config` / `open_in_explorer` | export and Explorer reveal |
-| `show_main_window` | set background color per system dark mode, then show main window (no white flash) |
-| `app_ready` | maximize and show the window after the first frame renders |
+| `show_main_window` | show and maximize the main window |
 | `set_theme` | set the system border theme and persist the theme file |
 | `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | window controls (called by the self-drawn top-bar buttons); maximize state changes are pushed to the renderer on `win-max-state` |
 
@@ -444,8 +442,7 @@ Semantic strength round-trip (`semanticStrength` / `applySemanticStrength`):
 | `repair_stale_acl` | guid | `String` | elevated `stale fix-acl -d <guid> --json` |
 | `read_lang` / `write_lang` | — / lang | `String` / `()` | read/write UI language `lang.txt` (shared with the installer) |
 | `export_config` / `open_in_explorer` | guid/path | `()` | export and reveal in Explorer |
-| `show_main_window` | — | `()` | set background per system dark mode, show and maximize window |
-| `app_ready` | — | `null` | maximize and show the window after the first frame renders |
+| `show_main_window` | — | `()` | show and maximize the main window |
 | `set_theme` | mode | `null` | set the system border theme and window background, persist the theme file |
 | `save_dialog` | {title, defaultPath, filters} | `String\|null` | `dialog.showSaveDialog` (null when cancelled) |
 | `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | — | `()` / `boolean` | window controls; maximize state changes are pushed on `win-max-state` |

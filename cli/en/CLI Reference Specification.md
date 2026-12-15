@@ -179,6 +179,41 @@ back"; actual DSP hot-reload effectiveness is verified manually by listening (P0
 child-delegation verification requires real audiodg + a registered APO (P0-6 legacy, covered by
 CLI end-to-end testing).
 
+### Known Boundaries & Trade-offs (source-verified)
+
+- **Verification pipe DACL still includes Everyone** (`SY` + `BA` + `WD` in the SDDL): the `install --verify` test pipe uses
+  the random name `VxAPODeviceTest_<pid>_<nanos>`, message mode and 8 server instances, with
+  `PIPE_REJECT_REMOTE_CLIENTS` rejecting remote clients; the collector filters messages by the current
+  endpoint `deviceGuid` (case-insensitive; ignores other endpoints or an empty `deviceGuid`). The DACL
+  keeps Everyone write access because audiodg's access identity does not match the
+  SYSTEM/Administrators ACEs (`CreateFileW` returns `ERROR_ACCESS_DENIED=5`), and EAPO's verification
+  pipe also allows Everyone; the pipe name is random and lives only a few seconds. This is a known
+  security trade-off (not an omitted tightening).
+- **`Device.connection` is a fixed empty string**: the protocol contract (`vxapo-cli/protocol`'s
+  `Device`) keeps the field for App display and it is always `""` today; `resolve_device`'s
+  `connection_name` is also empty; `install_endpoint` / `write_install_config` still accept the
+  parameter in their signatures.
+- **Documented exception: verification rollback writes the registry directly**: when `install --verify`
+  fails after any write, `verify/rollback.rs::rollback_install` first calls driver
+  `uninstall_endpoint`, then uses the facade-exported `RegKey` / `RegValue` to write the captured
+  pre-install slot values directly back into `FxProperties` slots that are still empty (preserving the
+  original value type; never overwriting a third-party APO that took a slot during install;
+  unrecoverable items become warnings). Reason: driver `uninstall_endpoint` does not restore
+  third-party parent slots; driver `snapshot restore` / `restore_snapshot_baseline` is a separate path
+  (uninstall first, then write baseline GUIDs into empty slots). This is the only documented exception
+  to the "CLI never writes the registry itself" hard constraint.
+- **`snapshot restore` restores only the 5 FxProperties slots**: driver `restore_snapshot_baseline`
+  first uninstalls VxAPO via `uninstall_endpoint`, then inside a transaction writes only non-VxAPO
+  third-party GUIDs from the baseline into currently empty slots; it does not rebuild the Child APOs
+  info area, and `ProcessingModes` / config switches keep their post-uninstall state; slots occupied
+  by another APO or whose baseline records VxAPO's own CLSID are left as-is and listed in
+  `skipped_slots`.
+- **Not yet machine-verified / scope**: end-to-end restore of the public facade
+  `restore_snapshot_baseline` on real HKLM with third-party slot occupancy has not yet been
+  machine-verified (existing unit tests cover only the HKCU `restore_slots_at` path); failed-verification
+  rollback lives only within the current CLI process lifetime (the backup is in process memory; a
+  watchdog abort or process exit does not auto-rollback).
+
 ## 4. CLI evolution path (phased)
 
 ### Phase A: dependency integration + diagnostics (prerequisite for P0-7)

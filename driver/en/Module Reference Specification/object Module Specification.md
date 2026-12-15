@@ -136,7 +136,7 @@ pub struct ApoObject {
     /// Atomic state machine (Created → Initialized → Locked).
     pub(crate) state_cell: StateCell,
     /// Core runtime state (dual-chain transition, buffers, spec fingerprint).
-    /// Arc<Mutex>: spawn threads can clone it (hot_reload accesses independently).
+    /// Arc<Mutex>: spawn threads can clone it (hot_reload_impl accesses independently).
     pub(crate) mutex: Arc<Mutex<ApoObjectInner>>,
     /// Latency in samples (control thread writes; GetLatency reads — actually unused
     /// since v8.3: GetLatency delegates to the child or returns 0).
@@ -162,10 +162,11 @@ pub struct ApoObject {
 
 impl ApoObject {
     pub fn new(clsid: GUID) -> Self { /* ref_count::increment(); ... */ }
-    /// Config hot reload (watcher callback). Delegates to the module-level
-    /// hot_reload_impl (shared Arc fields; passes Arc::as_ptr(&mutex) as a stable
-    /// diagnostic address instead of &ApoObject).
-    pub fn hot_reload(&self);
+    /// Requests the watcher thread to perform a pending reload (called from the RT side).
+    /// Only an atomic read + `SetEvent` (zero allocation, zero locks, no I/O; a 0 handle
+    /// skips the signal). The parsing work is the module-level
+    /// `reload.rs::hot_reload_impl`, which runs only on the watcher thread (non-RT).
+    pub(crate) fn signal_reload(&self);
 }
 impl Drop for ApoObject { /* stop watcher and join, close reload_event once, then ref_count::decrement() */ }
 ```
@@ -178,7 +179,7 @@ pub struct ApoObjectInner {
     pub outgoing_chain: Option<Box<Chain>>,
     /// Retired chain (R1/v6.9, EAPO previousConfig-inspired): at the transition-completion
     /// frame the RT thread MOVES outgoing_chain here (.take(), zero destruction); the
-    /// control thread (hot_reload / UnlockForProcess / Reset) drops it inside the lock.
+    /// control thread (hot_reload_impl / UnlockForProcess / Reset) drops it inside the lock.
     /// Heavy filter destructors never run on the RT thread.
     pub retired_chain: Option<Box<Chain>>,
     pub pipeline_context: PipelineContext,
@@ -187,11 +188,12 @@ pub struct ApoObjectInner {
     pub temp_buffer_old: Vec<f32>,
     pub temp_buffer_new: Vec<f32>,
     pub pending_reload: bool,
-    /// Blocking-reload flag (R2/v6.9, EAPO loadSemaphore-aligned): at most one reload per
-    /// transition cycle; new change requests during a reload are ignored.
+    /// Blocking-reload flag (R2/v6.9, EAPO loadSemaphore-aligned): at most one parse in
+    /// flight; new change requests while reloading are ignored. `hot_reload_impl` resets it
+    /// via the `ReloadingClear` RAII on every early-return path.
     pub reloading: bool,
     /// Active config fingerprint (v7.9, P0-4) — the ordered filter_spec sequence of the
-    /// chain currently in effect. LockForProcess establishes the baseline; hot_reload
+    /// chain currently in effect. LockForProcess establishes the baseline; hot_reload_impl
     /// updates it as soon as parsing succeeds; UnlockForProcess keeps it (see lock key).
     pub active_spec: Vec<String>,
     /// Last successful Lock's (config_path, mtime, size, sample_rate, channel_names) key.
@@ -242,13 +244,15 @@ pub struct ApoObjectInner {
 > **R1 (retired chain, v6.9)**: at the transition-completion frame the RT thread only does
 > `inner.retired_chain = inner.outgoing_chain.take()` — moving Box ownership (zero
 > destruction). The old chain hangs in `retired_chain` until the **control thread** (next
-> hot_reload / UnlockForProcess / Reset, inside the lock) drops it. This is the essence of
+> hot_reload_impl / UnlockForProcess / Reset, inside the lock) drops it. This is the essence of
 > EAPO's `previousConfig` slot: the RT thread's destructor cost and race window are eliminated.
 >
-> **R2 (blocking reload, v6.9, EAPO semaphore-aligned)**: hot_reload returns immediately
-> without building when `transition.is_some()` or `reloading` — no parsing during a
-> transition; after the transition completes, APOProcess triggers one reload. With a 10 ms
-> transition window the "blocked until transition completion" parse delay is negligible.
+> **R2 (blocking reload, v6.9, EAPO semaphore-aligned)**: `hot_reload_impl` returns
+> immediately without building when `transition.is_some()` or `reloading` — no parsing during a
+> transition. The transition-completion frame only sets `pending_reload = true` and calls
+> `signal_reload()` to wake the watcher thread; while pending, the watcher thread retries
+> `hot_reload_impl` with a `wait_event_timeout(250ms)` tick (events wake it immediately).
+> With a 10 ms transition window the "blocked until transition completion" parse delay is negligible.
 >
 > **SAFETY (Send/Sync)**: the audio engine guarantees LockForProcess / UnlockForProcess /
 > APOProcess do not overlap. Pipeline operations are protected by the mutex;
@@ -411,7 +415,7 @@ the child APO, and run the sysfx self-heal.
    - No endpoint GUID at all → fall back to the shared
      `C:\ProgramData\VxAPO\_default\config.toml` (`DEFAULT_DEVICE_DIR`), with a warning.
 7. Store `config_path`. The watcher does **not** start here (v7.9: nothing is locked yet —
-   no current_chain/active_spec for hot_reload to install into); it starts at the end of
+   no current_chain/active_spec for hot_reload_impl to install into); it starts at the end of
    LockForProcess (7.1.9) with the lock-cycle lifetime.
 
 ### 7.1.9 `LockForProcess`
@@ -507,7 +511,8 @@ Step 9  guard.disarm()  (success — no rollback)
    temp buffers cleared, active_spec cleared
 4. latency_samples / latency_frames_atomic = 0
 5. last_lock_key is deliberately KEPT (chain reuse across relocks; see 7.1.9 Step 3)
-6. stop the watcher (reload::stop_watcher — SetEvent + join + close handles; idempotent)
+6. stop the watcher (reload::stop_watcher → stop_watcher_state — take, SetEvent, join,
+   CloseHandle(shutdown); reload_event stays owned by ApoObject; idempotent)
 7. flush the RT dump to disk (rtdump::rt_dump_flush) and log the cycle diagnostics
    (last_calls ring with call sequence numbers, hot=(out,in,call), silent-dirty counters,
    clamped counters)
@@ -562,13 +567,13 @@ apo_process_inner:
        - output_flags = BUFFER_VALID
        - on completion (finished):
            retired_chain = outgoing.take()        (R1: move, zero destruction)
-           transition = None
-           if pending_reload && !reloading:       (R2: trigger once, do NOT set reloading
-           pending_reload = false; drop(inner);      here — hot_reload sets it itself)
-           hot_reload(); return
+           transition = None; restore temp buffers
+           if pending:                            (RT keeps pending + wakes the watcher;
+           pending_reload = true;                    no parse/alloc/lock on the RT thread)
+           signal_reload(); return
        - defensive: pending set but transition already cleared (no mixer) → copy input to
          output (bypass — the APO contract requires writing output every frame) + retire
-         the old chain + reload if allowed
+         the old chain + set pending_reload = true + signal_reload() (same RT-safe wake)
        - advance() == None (transition exhausted) → factor = 1.0 (pure new chain)
     6. normal mode:
        process_audio(input_props, output_props, params, &mut current_chain, stats,
@@ -693,38 +698,43 @@ fn GetInputChannelCount(&self, p_count: *mut u32) -> HRESULT {
 }
 ```
 
-### 7.1.18 `hot_reload` (watcher callback, background thread)
+### 7.1.18 `hot_reload` (`reload.rs::hot_reload_impl`, watcher thread only)
 
-**Implementation location (code-verified)**: `ApoObject::hot_reload` →
-`object/apo/reload.rs::hot_reload_impl(&config_path, &mutex, clsid, addr)`.
+**Implementation location (code-verified)**: module-level function
+`object/apo/reload.rs::hot_reload_impl(config_path, inner, clsid, obj_ptr)`;
+`ApoObject` exposes no `hot_reload` method — the RT side only calls `signal_reload()` to wake
+the watcher thread. The function starts with `rt_require_non_rt!("hot_reload_impl")`: locking,
+file I/O and allocation never run on the real-time thread.
 
 **Flow**:
 
 ```text
-1. short-lock check: transition.is_some() || reloading → return (R2 blocking semantics;
-   after the transition completes, APOProcess triggers the next hot_reload)
-2. 128 KB gate (v7.9, P0-4): config file larger than MAX_CONFIG_FILE_SIZE (128 KB) →
-   keep the old chain + error log (per-file check happens again inside
-   parse_file_with_spec for every Include; this is an early short-circuit)
-3. parse OUTSIDE the lock: ConfigParser::parse_file_with_spec(&config_path, &dsp_ctx)
-   → (filters, new_spec); Err (syntax / Include failure / any file over 128 KB) →
-   keep the old chain, do NOT touch active_spec, error log (v7.9: Include failure =
-   whole-file failure; only a FIRST load failure at LockForProcess builds an empty chain)
-4. spec-fingerprint short-circuit (v7.9, P0-4): short-lock compare new_spec ==
-   active_spec → identical means the config is effectively unchanged (comments/whitespace/
-   resave/unrelated-directory changes) → skip (no new chain, no transition, debug log).
-   The comparison happens in a short lock BEFORE building (avoids a TOCTOU between the
-   lock-free read and the swap; O(n) string equality is far cheaper than parse+build).
-5. build the new chain OUTSIDE the lock (add_filter each; initialize(sample_rate,
+1. short-lock check (R2 blocking semantics, EAPO semaphore-aligned):
+   transition.is_some() || reloading → do not build; if the transition is stale and already
+   finished (counter >= length) clear it and continue; otherwise set pending_reload = true
+   (log RELOAD pending(transition) only on the first clear→set edge) and return for the
+   watcher's pending retry tick
+   idle → reloading = true (ReloadingClear RAII resets it on every early return)
+2. parse OUTSIDE the lock: ConfigParser::new().parse_file_with_spec(&config_path, &dsp_ctx)
+   → (filters, new_spec); the per-file 128 KB gate runs inside parse. Err (syntax / Include
+   failure / any file over 128 KB) → keep the old chain, do NOT touch active_spec, warn log
+3. spec-fingerprint short-circuit (short-lock compare new_spec == active_spec): identical
+   means the config is effectively unchanged → log RELOAD spec-same (debug) and skip
+4. build the new chain OUTSIDE the lock (add_filter each; initialize(sample_rate,
    channel_names)); add_filter failure → keep the old chain
-6. short-lock swap (pointer swap only):
+5. short-lock swap (pointer swap only):
    transition still active (race fallback) → pending_reload = true; return
    else: active_spec = new_spec (updated together with the chain pointer);
    outgoing_chain = Some(old chain); current_chain = new chain;
    transition = Some(SmoothingProvider::new(default_smoothing_length(sample_rate)));
-   pending_reload = false; reloading = false
-   (the next change is triggered by APOProcess after this transition completes)
+   pending_reload = false; reloading = false; sync last_lock_key
+   (log RELOAD applied outside the lock)
 ```
+
+> **Trigger and retry**: the watcher thread calls `hot_reload_impl` after `wait_event()` returns
+> `DirectoryChanged` (directory change or `signal_reload` setting reload_event). If
+> `pending_reload` is still true on return, it retries using `wait_event_timeout(250ms)` ticks
+> until nothing is pending or `Shutdown` arrives. The RT side never calls this function.
 
 ### 7.1.19 Compile-time asserts
 

@@ -63,10 +63,9 @@ vxapo-app/
 
 **现状结论**：
 
-- **Electron 主进程**（`electron/main.mjs` + `electron/ipc.mjs`）经 `ipcMain.handle` 提供 23 个命令：
+- **Electron 主进程**（`electron/main.mjs` + `electron/ipc.mjs`）经 `ipcMain.handle` 提供 22 个命令：
   config 读写（含指纹短路读）、设备列表、安装/卸载（含失败回滚）、旧 GUID 残留列表/迁移/清理/ACL 修复、
-  导出、资源管理器定位、语言读写、窗口显示与窗口控制、首帧就绪通知 `app_ready` 与主题设置
-  `set_theme`；唯一 IPC 通道是 preload 暴露的 `window.vxapo`（`invoke` / `listen`）。
+  导出、资源管理器定位、语言读写、窗口显示与窗口控制、主题设置 `set_theme`；唯一 IPC 通道是 preload 暴露的 `window.vxapo`（`invoke` / `listen`）。
 - 前端按 `components / hooks / lib / data / styles` 拆分；业务状态集中在 `App.tsx` 与 hooks，
   组件受控。
 - 已实现：设备枚举、config 读写与自动保存（300ms 去抖）、外部热更新轮询
@@ -194,8 +193,7 @@ src/
 | `list_stale_installs` | 只读调用 `vxapo-cli stale list --json`，返回 `StaleInstall[]` |
 | `migrate_stale_install` / `cleanup_stale_install` / `repair_stale_acl` | 提权调用 CLI `stale migrate` / `cleanup` / `fix-acl`，迁移旧 GUID 残留、清理孤儿记录、修 config ACL |
 | `export_config` / `open_in_explorer` | 导出与资源管理器定位 |
-| `show_main_window` | 按系统明暗设置背景色后显示主窗口（消除白屏） |
-| `app_ready` | 首帧渲染完成后最大化并显示窗口 |
+| `show_main_window` | 显示并最大化主窗口 |
 | `set_theme` | 设置系统边框主题并落盘主题文件 |
 | `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | 窗口控制（顶栏自绘按钮调用）；最大化状态变化经 `win-max-state` 事件推送到渲染进程 |
 
@@ -469,8 +467,7 @@ export interface MigrationReport {
 | `repair_stale_acl` | guid | `String` | 提权 `stale fix-acl -d <guid> --json` |
 | `read_lang` / `write_lang` | — / lang | `String` / `()` | 读写界面语言 `lang.txt`（与安装器共用） |
 | `export_config` / `open_in_explorer` | guid/path | `()` | 导出并在资源管理器选中 |
-| `show_main_window` | — | `()` | 按系统明暗设置背景色后显示并最大化主窗口 |
-| `app_ready` | — | `null` | 首帧渲染完成后最大化并显示窗口 |
+| `show_main_window` | — | `()` | 显示并最大化主窗口 |
 | `set_theme` | mode | `null` | 设置系统边框主题、窗口底色并落盘主题文件 |
 | `save_dialog` | {title, defaultPath, filters} | `String\|null` | `dialog.showSaveDialog`（用户取消返回 null） |
 | `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | — | `()` / `boolean` | 窗口控制；最大化状态变化经 `win-max-state` 事件推送 |

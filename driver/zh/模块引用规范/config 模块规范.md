@@ -307,12 +307,13 @@ pub enum WatchEvent {
 /// 核心：监控 **目录**（非文件——文件被删除重建时句柄失效，目录天然健壮）。
 /// **线程模型（v7.10 澄清，P0-4 执行端反馈①）**：
 ///   - `ConfigWatcher` **不自启线程**——只管理监控句柄 + 阻塞等待 API；
-///   - 线程由**调用方**（`object/apo.rs::start_watcher`，7.1.9）创建并驱动：
-///     循环调用 `wait_and_handle()` → 返回 `DirectoryChanged` 时触发 `hot_reload`（7.1.18）
+///   - 线程由**调用方**（`object/apo/reload.rs::start_watcher`，7.1.9）创建并驱动：
+///     循环 `wait_event()`（目录变更 / 重载请求 / shutdown）→ `DirectoryChanged` 时
+///     调用 `hot_reload_impl`（7.1.18）
 ///   - 去重窗口 10ms（对齐 EAPO：FindNextChangeNotification 后 WaitFor(1,10ms)
 ///     合并编辑器「写临时文件 + rename」的多次通知）
-///   - 退出：shutdown_event 置位 → `wait_and_handle` 返回 false → 调用方线程退出
-///     （UnlockForProcess 时 SetEvent + join 线程，v7.9 生命周期随锁定周期）
+///   - 退出：shutdown_event 置位（或通知句柄失效）→ `wait_event` 返回 `Shutdown` →
+///     调用方线程退出（UnlockForProcess 时 SetEvent + join 线程，v7.9 生命周期随锁定周期）
 pub struct ConfigWatcher { ... }
 
 impl ConfigWatcher {
@@ -320,17 +321,20 @@ impl ConfigWatcher {
     ///
     /// - watch_dir：**监控目录**（如 `C:\ProgramData\VxAPO\{GUID}`），非 config.toml 文件本身
     /// - shutdown_event：外部持有的退出事件句柄（由 APO 实例持有；UnlockForProcess 时
-    ///   `SetEvent` → `wait_and_handle` 返回 false → 调用方 join 线程——v7.9 生命周期随锁定周期）
+    ///   `SetEvent` → `wait_event` 返回 `Shutdown` → 调用方 join 线程——v7.9 生命周期随锁定周期）
+    /// - reload_event：重载请求事件（auto-reset；RT 侧 `signal_reload` 置位唤醒等待）
     /// - 去重窗口固定 10ms（v7.8，对齐 EAPO 实战；旧 500ms 过保守，延迟过高）
     ///
     /// **调用方接线（object 7.1.9 start_watcher）**：
-    ///   spawn 线程 → 循环 `wait_and_handle()`：
+    ///   spawn 线程 → 循环 `wait_event()`：
     ///   1. FindFirstChangeNotificationW(watch_dir, TRUE, FILE_NAME | LAST_WRITE)
-    ///   2. WaitForMultipleObjects(shutdown_event | notification_handle)  → 异步等事件（非轮询）
-    ///   3. 变更（**目录级，不区分文件**）→ 返回 `Some(DirectoryChanged)` → 触发 hot_reload
-    ///   4. FindNextChangeNotification → WaitForMultipleObjects(1, handle, 10ms)【去重】
-    ///   5. 循环（spec 指纹短路 + 加载闸门由 reloading 防覆盖）
-    ///   `shutdown_event` 置位 → 返回 None/false → 线程退出
+    ///   2. WaitForMultipleObjects(shutdown_event | notify_handle | reload_event) → 异步等事件（非轮询）
+    ///   3. 目录变更（**目录级，不区分文件**）或 reload_event 置位 → 返回 `DirectoryChanged`
+    ///      → 调用 hot_reload_impl；仅 shutdown/句柄失效返回 `Shutdown`
+    ///   4. FindNextChangeNotification + WaitForMultipleObjects(10ms)【去重】；重置失败先尝试
+    ///      重建通知句柄，重建也失败才返回 `Shutdown`（绝不自旋）
+    ///   5. 循环（spec 指纹短路 + reloading 防覆盖）；待重载期间用
+    ///      `wait_event_timeout(250ms)` 区分 `DirectoryChanged`/`Timeout` 重试与 `Shutdown` 退出
     pub fn new(watch_dir: PathBuf, shutdown_event: HANDLE, reload_event: HANDLE) -> Self;
 
     /// 等待下一个事件：目录变更、重载请求或 shutdown（无限等待）。

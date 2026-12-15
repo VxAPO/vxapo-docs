@@ -161,6 +161,31 @@ driver 的 `ConfigParser`（`parse_file_with_spec` / `parse_string`）**不经 f
 **验证边界（P0-7）**：config show 验证「文件已写入可读回」；真正 DSP 热重载生效由 P0-4 手动听感验证；
 child 委托链完整验证需真实 audiodg + 已注册 APO（P0-6 遗留，CLI 端到端联调覆盖）。
 
+### 已知边界与取舍（源码核实）
+
+- **验证管道 DACL 仍含 Everyone**（SDDL 中 `SY` + `BA` + `WD` 三项）：`install --verify` 的测试管道为随机名
+  `VxAPODeviceTest_<pid>_<nanos>`、消息模式、8 个服务端实例，`PIPE_REJECT_REMOTE_CLIENTS`
+  拒绝远端；收集端按当前端点 `deviceGuid` 过滤消息（大小写不敏感，忽略其他端点或空 `deviceGuid`）。
+  DACL 仍保留 Everyone 可写，是因为实测 audiodg 的访问身份匹配不上 SYSTEM/Administrators ACE
+  （`CreateFileW` 返回 `ERROR_ACCESS_DENIED=5`），EAPO 的验证管道同样允许 Everyone；管道名随机且
+  仅存活数秒。这是已知安全取舍（不是遗漏收紧项）。
+- **`Device.connection` 固定为空字符串**：协议契约（`vxapo-cli/protocol` 的 `Device`）保留该字段
+  供 App 展示，当前恒为空串；`resolve_device` 返回的 `connection_name` 同样为空串，
+  `install_endpoint` / `write_install_config` 仍按签名接收该参数。
+- **验证失败回滚直接写注册表的已文档化例外**：`install --verify` 全部失败且已写过配置时，
+  `verify/rollback.rs::rollback_install` 先调 driver `uninstall_endpoint`，再经 facade 暴露的
+  `RegKey` / `RegValue` 直接把安装前捕获的槽位原值写回 `FxProperties` 当前仍为空的槽位
+  （保留原值类型；不覆盖安装期间接管槽位的第三方 APO；无法恢复项记告警）。原因：driver
+  `uninstall_endpoint` 不恢复第三方父槽位；driver 的 `snapshot restore` / `restore_snapshot_baseline`
+  是另一条独立路径（先卸载再按基线写回空槽）。这是“CLI 不自行写注册表”硬约束的唯一已文档化例外。
+- **`snapshot restore` 只恢复 5 个 FxProperties 槽位**：driver `restore_snapshot_baseline` 先
+  `uninstall_endpoint` 卸载 VxAPO，再在事务内仅把基线中非 VxAPO 的第三方 GUID 写入当前为空的槽位；
+  不重建 Child APOs 信息区，`ProcessingModes` 与配置开关保持卸载后的状态；当前被其他 APO 占用或
+  基线记录为 VxAPO 自身 CLSID 的槽位保留现状并记入 `skipped_slots`。
+- **未机器验证与作用域**：公开 facade `restore_snapshot_baseline` 在真实 HKLM + 第三方槽位占用场景的
+  端到端恢复尚未机器验证（现有单测仅覆盖 `restore_slots_at` 的 HKCU 路径）；验证失败回滚只在本次
+  CLI 进程生命周期内生效（备份保存在进程内存；超时看门狗 abort 或进程退出不会自动回滚）。
+
 ---
 
 ## 四、CLI 修改路线（分阶段）

@@ -294,27 +294,36 @@ object/apo.rs::LockForProcess
   → guard.disarm(); start the watcher (except PostMix)
 ```
 
-### Config hot reload (watcher-triggered, v6.9 R2 blocking)
+### Config hot reload (watcher thread triggered, v6.9 R2 blocking)
 
 ```
-config/watcher.rs (detects config.toml changes; directory watch, 10 ms dedup)
-  → object/apo.rs::hot_reload
+config/watcher.rs (directory watch: wait_event waits for change / reload_event / shutdown)
+  → object/apo/reload.rs::hot_reload_impl (watcher thread, non-RT context)
       → short-lock check transition.is_some() || reloading
-          ├─ yes → return (blocking: no chain build during a transition)
-          └─ no → parse OUTSIDE the lock: ConfigParser.parse_file_with_spec
+          ├─ yes → clear a stale finished transition and continue; else pending_reload = true, return
+          └─ no → reloading = true (RAII reset), parse OUTSIDE the lock:
+                   ConfigParser.parse_file_with_spec
                    (TOML → FileModel → ChainModel → create_from_model,
                     spec-fingerprint short-circuit, v9.11)
+      → short-lock compare spec fingerprint: identical → RELOAD spec-same, skip
+      → build new Chain + initialize outside the lock
       → mutex.lock()
       → race fallback: if a new transition started during parsing → pending_reload = true, return
-      → new Chain (after initialize) into current_chain, old Chain into outgoing_chain
-      → transition = Some(SmoothingProvider::new(10 ms))
-      → reloading = false
+      → else active_spec = new_spec, new Chain into current_chain, old Chain into outgoing_chain
+      → transition = Some(SmoothingProvider::new(default_smoothing_length(...)))
+      → pending_reload = false, reloading = false
       → mutex.unlock()
 
 APOProcess transition-completion frame (RT):
   → retired_chain = outgoing_chain.take()   // R1: old chain into the retired slot, zero destruction
-  → if pending_reload && !reloading → drop the lock → hot_reload()
+  → if pending_reload → set pending_reload = true and call signal_reload()
+    (atomic read + SetEvent only; wakes the watcher thread — no parse/alloc/lock on RT)
 ```
+
+> **Pending-reload retry tick**: while `pending_reload=true` and a transition is still in flight,
+> the watcher thread waits with `wait_event_timeout(250ms)` and retries `hot_reload_impl` on event
+> or timeout (`Timeout` and `DirectoryChanged` retry, `Shutdown` exits); the transition-completion
+> `signal_reload`, directory events and shutdown all wake it immediately.
 
 ### Runtime processing (incl. dual-chain transition)
 
@@ -341,8 +350,10 @@ Windows audio engine
           → apply_error_policy (policy-based recovery on failure)
           → transition.advance() → factor
           → mix_buffers(old, new, output, factor) (interleaved-space mix)
-          → factor >= 1.0 → retired_chain = outgoing_chain.take(), transition = None
-                → if pending_reload → drop the lock → hot_reload()
+          → on completion (advance reached limit / inactive) → old chain into retired_chain
+            (R1, zero destruction), transition = None
+                → if pending_reload → set pending_reload = true and call signal_reload()
+                  (wakes the watcher thread to run hot_reload_impl)
       → mutex.unlock()
 ```
 
@@ -426,7 +437,7 @@ strip = "debuginfo"  # recommended: production DLL size
 | E3.3 | **autoAdjust as an independent field** (EAPO `InstallState::autoAdjust`-inspired): `InstallConfig::auto_adjust` (default false); install Step 4 reads the field instead of hard-coding | install 5.5.2 |
 | E3.4 | **Install self-check** (EAPO `testAPOInstallation`-inspired): `install_endpoint(..., verify)` — after commit, `CoCreateInstance` verifies the DLL instantiates; failure does not auto-rollback, it reports and lets the caller decide | install 5.5.2 |
 | R1 | **Retired-chain deferred destruction** (EAPO `previousConfig`-inspired): at the transition-completion frame the RT thread only does `retired_chain = outgoing_chain.take()` (zero destruction); the control thread drops it inside the lock — heavy filter destructors never run on the RT thread | object 7.1.3/7.1.9/7.1.10/7.1.11/7.1.13 |
-| R2 | **Blocking reload** (EAPO `loadSemaphore`-aligned): hot_reload returns without building while a transition is active/loading; APOProcess triggers the reload after the transition. The `reloading` flag prevents overwrite — eliminating queued duplicate parses and the overwrite hole | object 7.1.3/7.1.11/7.1.18 |
+| R2 | **Blocking reload** (EAPO `loadSemaphore`-aligned): `hot_reload_impl` sets `pending_reload` and returns without building while a transition is active/loading; the transition-completion frame sets `pending_reload` and calls `signal_reload()` to wake the watcher thread, which retries on a 250 ms tick. The `reloading` flag prevents overwrite — eliminating queued duplicate parses and the overwrite hole | object 7.1.3/7.1.11/7.1.18 |
 | R3 | **Empty-chain fast path** (EAPO `isEmpty`-inspired): when `Chain::is_empty()`, `process_audio` copies the deinterleaved result directly (near-memcpy), skipping chain traversal; stacks with the E1 in-place fast path | pipeline 4.5/4.6 |
 | R4 | **10 ms transition period** (EAPO-aligned): `default_smoothing_length` went from `sample_rate/20` (50 ms) to `sample_rate/100` (10 ms) — the dual-processing window shrinks 5×, "chopping at will is fine" | pipeline 4.11 |
 
