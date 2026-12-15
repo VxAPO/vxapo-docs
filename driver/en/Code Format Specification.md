@@ -184,9 +184,9 @@ The three Rust repositories pin the same version; update their `rust-toolchain.t
 
 | Repository | Tests | Static checks |
 |---|---|---|
-| `vxapo-driver` | `cargo test`: 492 passed / 0 failed / 1 ignored (release 482) | `cargo clippy --all-targets -- -D warnings` exit 0 (the 222 → 0 cleanup must not regress) |
-| `vxapo-cli` | `cargo test --workspace`: 82 passed (cli) + 15 passed (protocol) / 0 failed | `cargo clippy --all-targets -- -D warnings` exit 0; `cargo fmt -p vxapo-cli -p vxapo-protocol -- --check` exit 0 |
-| `vxapo-app` | `npm test`: 343 passed (38 files); `npx tsc --noEmit` exit 0 | No clippy (no Rust code); `node scripts/check-comments.mjs .` exit 0 |
+| `vxapo-driver` | `cargo test`: 567 passed / 0 failed / 1 ignored (release 557 passed / 1 ignored) | `cargo clippy --all-targets -- -D warnings` exit 0; `cargo fmt --all -- --check` exit 0 |
+| `vxapo-cli` | `cargo test --workspace`: 116 passed (cli) + 15 passed (protocol) / 0 failed | `cargo clippy --workspace --all-targets -- -D warnings` exit 0; `cargo fmt -p vxapo-cli -p vxapo-protocol -- --check` exit 0 |
+| `vxapo-app` | `npm test`: 383 passed (42 files); `npx tsc --noEmit` exit 0 | No clippy (no Rust code); `node scripts/check-comments.mjs .` exit 0; `npm run check:protocol` passes |
 
 > **The driver figures were once 491 / release 483.** They fell to 481 / 471 after the
 > unused `utils/align.rs` module was deleted (taking its 12 self-contained tests with it) —

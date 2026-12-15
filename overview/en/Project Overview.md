@@ -48,9 +48,10 @@ vxapo_driver.dll (APO)
   effects are peq/preamp/aural/reverb/compressor/wide/loudness, plus stale-GUID detection,
   migration and cleanup (device instance ID as the stable identity).
 - CLI: `list/status`, `install` (with `--verify`), `uninstall`, `register`, `effects schema`,
-  `config` (`show` / `set` / `convert`), `snapshot`, `stale list/migrate/cleanup/fix-acl`.
+  `config` (`show` / `set` / `convert`), `snapshot` (`diff` for change listing; `restore` uninstalls VxAPO first and writes baseline third-party GUIDs back into empty slots, restoring only the 5 slot occupancies and reporting a `RestoreReport`), `stale list/migrate/cleanup/fix-acl`.
 - App: device list, config read/write, auto-save, install/uninstall, import/export, i18n, and a
   stale-GUID banner (migrate/cleanup + ACL self-repair).
+- Driver exposes facade recovery APIs: `restore_snapshot_baseline` (uninstall first, then write baseline GUIDs into empty slots), `RestoreReport`, `parse_snapshot_guid`, plus registry path constants/functions `VXAPO_REG_ROOT`, `DEVICE_TEST_PIPE_VALUE`, `clsid_inproc_server_path`, `audio_engine_apo_path`; `RtSafe` constrains RT-reachable methods of `Filter::process` / `Chain::process`, and RT diagnostics record call sequence numbers in `last_calls` / `hot=(out,in,call)`.
 - Production build: `panic = "abort"`, `codegen-units = 1`.
 
 ## 6. Key design principles

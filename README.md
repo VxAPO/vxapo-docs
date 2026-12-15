@@ -12,6 +12,8 @@ VxAPO 的项目文档仓库，按主题维护 App / CLI / Driver 三层的引用
 
 `app/`、`cli/`、`driver/`、`overview/` 各有 `zh/` 与 `en/` 版本。
 
+`en/` 是参考译本，部分章节落后于 `zh/` 最新内容；口径以 `zh/` 为准。
+
 ## 本地目录（不推送）
 
 `.gitignore` 排除以下本地内容，克隆后不存在：`archive/`（历史归档）、`changelog.md`、`installer/` 与 `debug/`（安装器与调试研究笔记，已移入 `archive/`）。
@@ -63,6 +65,8 @@ the corresponding repositories.
 - `overview/` — Project overview (three-layer separation)
 
 `app/`, `cli/`, `driver/` and `overview/` each carry `zh/` and `en/` versions.
+
+`en/` is a reference translation; some sections lag behind the latest `zh/` content, and `zh/` is authoritative.
 
 ## Local directories (not pushed)
 
