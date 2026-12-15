@@ -10,7 +10,21 @@ VxAPO 的项目文档仓库，按主题维护 App / CLI / Driver 三层的引用
 - `driver/` — Driver 架构、模块规范、配置/DSP 设计、安装排障
 - `overview/` — 项目概览（三层分离与系统组成）
 
-每个主题目录下均包含 `zh/` 与 `en/` 版本。
+`app/`、`cli/`、`driver/`、`overview/` 各有 `zh/` 与 `en/` 版本。
+
+## 本地目录（不推送）
+
+`.gitignore` 排除以下本地内容，克隆后不存在：`archive/`（历史归档）、`changelog.md`、`installer/` 与 `debug/`（安装器与调试研究笔记，已移入 `archive/`）。
+
+## 检查脚本
+
+`scripts/check-docs-refs.mjs` 校验文档引用与源码仓一致：
+
+```bash
+node scripts/check-docs-refs.mjs --full
+```
+
+退出码 1 表示存在未标注失效引用或悬空互链。
 
 ## 分层对齐
 
@@ -48,7 +62,21 @@ the corresponding repositories.
   installation & troubleshooting
 - `overview/` — Project overview (three-layer separation)
 
-Each topic directory contains `zh/` and `en/` versions.
+`app/`, `cli/`, `driver/` and `overview/` each carry `zh/` and `en/` versions.
+
+## Local directories (not pushed)
+
+`.gitignore` excludes local content that does not exist after a clone: `archive/` (historical archive), `changelog.md`, `installer/` and `debug/` (installer and debug research notes, moved into `archive/`).
+
+## Check script
+
+`scripts/check-docs-refs.mjs` checks that document references match the source repositories:
+
+```bash
+node scripts/check-docs-refs.mjs --full
+```
+
+Exit code 1 means unresolved references or dangling links remain.
 
 ## Layer alignment
 
