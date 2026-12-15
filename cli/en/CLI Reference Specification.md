@@ -255,17 +255,16 @@ config.toml)
 > changes via directory watching + spec-fingerprint comparison (watcher → re-parse → compare
 > against the active spec fingerprint).
 
-1. **Snapshot content (`snapshot_device(guid)`)**: captures the device's **registry** state.
-   Per the current implementation it stores the FxProperties 5 slot values
-   (LFX/GFX/SFX/MFX/EFX GUIDs), the child-APO GUIDs (`childPreMix` / `childPostMix`), and the
-   `childApoKeyExists` flag (the install info area under
-   `HKLM\SOFTWARE\VxAPO\Child APOs\{guid}`). It does **not** include config files (config
-   comparison belongs to the driver's spec fingerprint, see note above).
+1. **Snapshot content (`capture_snapshot(guid)`)**: captures the device's **registry** state as
+   a JSON object: `slots` holds the FxProperties 5 slot values (`slot_0..slot_4`, including the
+   NoKey/NoValue placeholders), plus `child_premix` / `child_postmix` (GUIDs, empty when absent)
+   and `child_apo_key_exists` (bool). It does **not** include config files (config comparison
+   belongs to the driver's spec fingerprint, see note above).
 2. **Snapshot persistence**: stored at `%ProgramData%\VxAPO\snapshots\{guid}.json` (**the first
-   snapshot = the pre-install baseline**)
-3. **Change listing (`snapshot diff` / `changes`)**: `diff_snapshot(baseline, current)` compares
-   the current registry state against the baseline and prints prefixed lines (the current CLI
-   prints text prefixes; no ANSI colors):
+   snapshot = the pre-install baseline**; an existing file is kept)
+3. **Change listing (`snapshot diff` / `changes`)**: `diff_snapshots(baseline, current)` compares
+   the current registry state against the baseline and prints prefixed lines (text prefixes; no
+   ANSI colors). `snapshot diff --json` prints `{entries: [{key, baseline, current}], summary}`:
 
    | Change | Display |
    |--------|---------|
@@ -284,9 +283,9 @@ config.toml)
      `snapshot_device(replace=true)`)
 5. **Rollback**: `snapshot restore` returns to the baseline state (**registry only**). The driver
    transaction already guarantees automatic rollback on failure (registry level); the CLI snapshot
-   adds **explicit restoration** (the user can restore manually). The current implementation
-   restores by clearing the VxAPO slots via `uninstall_endpoint` (a subsequent `install` returns
-   to the installed state).
+   adds **explicit restoration** (the user can restore manually). It clears the VxAPO slots via
+   `uninstall_endpoint` and keeps the baseline file for `snapshot diff` (a subsequent `install`
+   returns to the installed state).
 6. **Keep the existing `[x]` registry dump + diagnostics**: regdump/reg helpers are kept (debug value)
 
 ### Phase D: P1 extensions (reserved, does not change the P0-7 main chain)

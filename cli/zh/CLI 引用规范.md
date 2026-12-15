@@ -220,14 +220,15 @@ resolve_device(device_ref) -> (device_guid, device_name, connection_name)
 > 由 **driver 自身**经目录监控 + filter_spec 序列对齐检测（P0-4/v7.9：「目录变更 → 重新解析 →
 > spec 序列与 active_spec 逐项比较」config 6.1 + object 7.1.18，非哈希）。
 
-1. **快照内容（`capture_snapshot(guid)`）**：捕获设备**注册表**状态（key=value 文本行）
-   - FxProperties 5 槽位值（`slot_0..slot_4`，含 NoKey/NoValue 占位）
-   - childApoPath 子 APO：`childPreMix` / `childPostMix`（GUID，缺省空串）+ `childApoKeyExists`（bool）
+1. **快照内容（`capture_snapshot(guid)`）**：捕获设备**注册表**状态，存为 JSON 对象：
+   - `slots`：FxProperties 5 槽位值（`slot_0..slot_4`，含 NoKey/NoValue 占位）
+   - `child_premix` / `child_postmix`（GUID，缺省空串）+ `child_apo_key_exists`（bool）
    - **不含 config 文件**（config 比对归 driver spec 序列对齐，见上注）；不含安装信息区其余字段
      （AllowSilentBufferModification / DisableAutomaticAdjustment / Version）与 DisableEnhancements
-2. **快照持久化**：存 `%ProgramData%\VxAPO\snapshots\{guid}.json`（**首个快照 = 安装前基线**）
+2. **快照持久化**：存 `%ProgramData%\VxAPO\snapshots\{guid}.json`（**首个快照 = 安装前基线**，已存在时不覆盖）
 3. **change 列示（`snapshot diff`，别名 `snapshot changes`）**：`diff_snapshots(baseline, current)`——
-   对比当前注册表状态与基线，**纯文本前缀**输出（无 ANSI 彩色），末尾附一行变更统计：
+   对比当前注册表状态与基线，**纯文本前缀**输出（无 ANSI 彩色），末尾附一行变更统计；
+   `snapshot diff --json` 输出 `{entries: [{key, baseline, current}], summary}`：
 
    | 变更类型 | 显示 |
    |----------|------|
@@ -243,8 +244,8 @@ resolve_device(device_ref) -> (device_guid, device_name, connection_name)
    - **卸载时**：对比**仍用最开始的基线**（非卸载前重照）——展示「卸载是否恢复原状/清除了什么」；
      **快照只在「下一次重新安装」时才替换**为新基线（新安装前重照）
 5. **回滚**：`snapshot restore` **基于卸载**——经 `uninstall_endpoint` 清空 5 槽位 + 删除
-   childApoPath 键（非逐值还原基线；完整恢复走 `install` 全量路径）；driver Transaction
-   已保证失败自动回滚（注册表级）
+   childApoPath 键（非逐值还原基线；完整恢复走 `install` 全量路径）；基线文件保留供
+   `snapshot diff` 对照；driver Transaction 已保证失败自动回滚（注册表级）
 6. **保留现有 `[x]` 注册表转储 + 诊断**：regdump/reg 辅助保留（调试工具价值）
 
 ### Phase D：P1 扩展（预留，不改 P0-7 主链）
