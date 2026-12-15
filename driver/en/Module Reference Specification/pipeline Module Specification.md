@@ -399,7 +399,13 @@ that would panic is instead caught by the object layer's error policy (E6: Bypas
 **Public API** (verified against code):
 
 ```rust
-/// Types safe to use on the RT path (no heap, no locks, no syscalls).
+/// Types whose RT-reachable methods satisfy the RT-safety contract.
+/// RT-reachable methods are those reached by the RT thread through
+/// `Filter::process` and `Chain::process`. They only compute and update state, only touch
+/// their own state, pre-allocated read-only data and caller slices, never allocate, lock,
+/// perform I/O, panic or call methods outside the same contract.
+/// `new` / `initialize` / `set_channel_indices` / `fixed_channel_indices` / `reset`
+/// are control-path methods that may allocate temporary buffers and state.
 pub unsafe trait RtSafe: Send + Sync {}
 
 /// Types safe to copy on the RT path (plain POD).
@@ -448,6 +454,24 @@ pub unsafe fn rt_index_mut<T>(slice: &mut [T], index: usize) -> &mut T;
 > **Wiring**: `object/apo/process.rs::apo_process` creates an `RtGuard` at the RT entry;
 > `apo_process_inner` runs under `rt_assert_in_rt!`;
 > `object/apo/reload.rs::hot_reload_impl` (locks / file I/O) runs under `rt_require_non_rt!`.
+
+**Production-path wiring and known boundary**:
+
+- The `Filter` trait is bounded by `RtSafe` (`pub trait Filter: Send + Sync + std::fmt::Debug + RtSafe`).
+  `Chain` and every built-in filter (`PassthroughFilter`, `ChannelScopedFilter`, `GainFilter`,
+  `BiquadFilter`, `AuralEnhancerFilter`, `CompressorFilter`, `LoudnessFilter`,
+  `HybridPeqFilter`, `ReverbFilter`, `WideFilter`) implement `RtSafe`; the
+  `rt_safe_compile_time_witnesses` test in `contract.rs` asserts each of them at compile time.
+- `Chain` is declared `unsafe impl RtSafe for Chain {}`: `Chain::process` only iterates
+  `filters` and calls `Filter::process`; the `Vec` is rewritten only in `add_filter` /
+  `initialize`. Control-path methods are outside this contract.
+- Assertions fire only at explicitly annotated sites (they are not an automatic trap on
+  every lock) and compile to no-ops in release builds.
+- **Known boundary**: `apo_process_inner` still takes the `child_apo` mutex and then the
+  `ApoObjectInner` mutex on every frame and performs transition mixing, reload triggering and
+  call statistics under the lock. `RtSafe` covers the filter chain and `Chain::process`, not
+  those two object-glue locks; heavy chain destruction, file I/O and flushing belong to the
+  control thread.
 
 ## 4.8 The SPSC lock-free ring buffer — `utils/ring.rs`
 
@@ -510,7 +534,7 @@ impl<T: Copy + Default> RingBuffer<T> {
 **Public API** (verified against code):
 
 ```rust
-pub trait Filter: Send + Sync + std::fmt::Debug {
+pub trait Filter: Send + Sync + std::fmt::Debug + RtSafe {
     /// Processes one block of audio (real-time path, planar space).
     /// samples[channel][frame], modified in place.
     /// Must not heap-allocate, do I/O, or panic.
@@ -1192,7 +1216,6 @@ pub struct LoudnessFilter { ... }        // impl Filter (loudness)
 4. RT path must be allocation-free and non-blocking.
 5. `Filter`/`Chain`/`DspContext`/`RealtimeContext` must not appear in the public API surface
    (D8 pending; enforce by crate visibility, not by adding an api layer).
-
 
 
 

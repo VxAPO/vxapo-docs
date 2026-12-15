@@ -399,6 +399,10 @@ pub fn process(&mut self, samples: &mut [Vec<f32>], frame_count: usize) -> Resul
 
 > 当前实现中 `process()` 始终返回 `Ok(())`。保留 `Result` 返回类型用于未来扩展（如帧数越界检查、`catch_unwind` 集成）。
 
+> **RtSafe 接入**：`Chain` 以 `unsafe impl RtSafe for Chain {}` 声明实时可达契约（`Chain::process`
+> 只遍历 `filters` 并逐个调用 `Filter::process`，而 `Filter` 上界含 `RtSafe`）；`Vec` 只在
+> `add_filter` / `initialize` 阶段改写。控制路径方法不在此约束内。
+
 **禁止**：不知道 `config/`、`object/`、缓冲区生命周期
 
 ---
@@ -750,6 +754,13 @@ impl RtGuard {
 }
 // Drop 时自动清除 RT 标志
 
+/// 标记类型的实时可达方法满足 RT-safety 约束。
+///
+/// 实时可达方法指 RT 线程经 `Filter::process` 与 `Chain::process` 到达的方法。
+/// 实现者必须保证这些方法只做数值计算与状态更新、只访问自身状态/预分配只读数据/
+/// 调用方切片，不分配、不取锁、不做 I/O、不 panic，并且只调用同样满足约束的方法。
+/// `new` / `initialize` / `set_channel_indices` / `fixed_channel_indices` / `reset`
+/// 是控制路径方法，可分配临时缓冲与状态。
 pub unsafe trait RtSafe: Send + Sync {}
 pub unsafe trait RtCopy: Copy {}
 
@@ -764,6 +775,22 @@ pub unsafe fn rt_index_mut<T>(slice: &mut [T], index: usize) -> &mut T;
 ```
 
 **Release 模式行为**：所有 `cfg(debug_assertions)` 代码被编译移除，零开销。
+
+**生产路径接入**：
+
+- `Filter` trait 以 `RtSafe` 为上界（`pub trait Filter: Send + Sync + std::fmt::Debug + RtSafe`）。
+  `Chain` 与全部内置滤波器（`PassthroughFilter`、`ChannelScopedFilter`、`GainFilter`、
+  `BiquadFilter`、`AuralEnhancerFilter`、`CompressorFilter`、`LoudnessFilter`、
+  `HybridPeqFilter`、`ReverbFilter`、`WideFilter`）均 `unsafe impl RtSafe`；
+  `contract.rs` 的 `rt_safe_compile_time_witnesses` 逐项做编译期断言。
+- `object/apo/process.rs::apo_process` 创建 `RtGuard` 建立线程局部、深度计数的 RT 上下文；
+  `apo_process_inner` 用 `rt_assert_in_rt!` 断言处于 RT 上下文；
+  `object/apo/reload.rs::hot_reload_impl` 用 `rt_require_non_rt!` 断言不在 RT 上下文。
+  断言只在显式标注的位置生效，release 下编译为空操作。
+- **已知边界**：`apo_process_inner` 每帧仍先取 `child_apo` 互斥锁、再取 `ApoObjectInner`
+  互斥锁，并在锁内做过渡混音、重载触发与调用统计。`RtSafe` 覆盖的是滤波器链与
+  `Chain::process`，不覆盖对象胶水层的这两次取锁；重型链析构、文件 I/O 与落盘由控制线程
+  承担。`RtCopy` 约束 `Copy` 且字段均为 `RtSafe` 的值语义类型。
 
 ---
 
@@ -814,7 +841,7 @@ impl<T: Copy> RingBuffer<T> {
 ///
 /// 所有 DSP 滤波器实现此 trait。
 /// process 方法运行在实时音频线程中，禁止堆分配、互斥锁、I/O、panic。
-pub trait Filter: Send + Sync + std::fmt::Debug {
+pub trait Filter: Send + Sync + std::fmt::Debug + RtSafe {
     /// 处理一帧音频数据（实时路径，去交织空间）。
     ///
     /// samples[channel][frame]，就地修改。

@@ -151,6 +151,10 @@ pub struct ApoObject {
     /// Watcher runtime state (externally driven model): started at the end of Lock,
     /// stopped at Unlock. Arc<Mutex>: &self writable + movable into the thread.
     watcher_state: Arc<Mutex<WatcherState>>,
+    /// Atomic mirror of the reload-request event handle (auto-reset): created by
+    /// ApoObject::new, closed on Drop. The RT side only reads and calls SetEvent; the
+    /// watcher cycle borrows the same handle. 0 means creation failed.
+    reload_event: AtomicUsize,
     /// Child APO (created at Initialize; degraded to None on failure).
     /// Arc<Mutex>: &self writable; RT path takes a short lock before locking inner.
     pub(crate) child_apo: Arc<Mutex<Option<ChildApo>>>,
@@ -163,7 +167,7 @@ impl ApoObject {
     /// diagnostic address instead of &ApoObject).
     pub fn hot_reload(&self);
 }
-impl Drop for ApoObject { /* ref_count::decrement() */ }
+impl Drop for ApoObject { /* stop watcher and join, close reload_event once, then ref_count::decrement() */ }
 ```
 
 **ApoObjectInner** (held by `ApoObject.mutex`; pure data + construction, no COM):
@@ -198,29 +202,42 @@ pub struct ApoObjectInner {
     /// Transient RT dump (diagnostics): memory buffer + remaining frames + target path.
     /// The RT path only writes memory; Unlock (control thread) flushes to disk.
     pub rt_dump: Option<(PathBuf, Vec<f32>, usize)>,
-    /// Longest single RT call in this lock cycle (ms; underrun diagnostics).
-    pub rt_max_call_ms: u64,
     /// Startup fade totals (samples): the engine may still be loading the target APO
     /// chain when the stream starts — mute-hold then linear fade avoids the "first second
     /// stutter". STARTUP_FADE_HOLD_MS = 100, STARTUP_FADE_RAMP_MS = 0 (mute only).
     pub startup_fade_total: usize,
     pub startup_fade_remaining: usize,
     /// Last APOProcess calls (diagnostics, fixed RT array, zero allocation):
-    /// (secs, in_frames, in_flags, in_peak, out_flags, out_peak) — logged at Unlock to
-    /// distinguish "browser/engine injected huge input" from "DSP numerical explosion".
+    /// (seq, in_frames, in_flags, in_peak, out_flags, out_peak) — `seq` starts at 1 and increments
+    /// per call within one lock cycle, maintained on the RT side without reading the system
+    /// clock; logged at Unlock to distinguish "browser/engine injected huge input" from
+    /// "DSP numerical explosion".
     pub last_calls: [(u64, u32, u32, f32, u32, f32); 8],
-    pub last_call_idx: u64,
-    /// Lock-cycle output peak high-water (RT writes, Unlock reads) + matching input peak
-    /// and timestamp (v9.15 pop diagnosis).
+    /// Recorded RT call count: modulo ring size gives the `last_calls` write index;
+    /// plus 1 gives the next call sequence number.
+    /// Lock-cycle output peak high-water (RT writes, Unlock reads), the input peak of that
+    /// frame, and its call sequence number (logged as `hot=(out,in,call)`).
     pub hot_out_peak: f32,
     pub hot_in_peak: f32,
-    pub hot_secs: u64,
+    pub hot_call_seq: u64,
     /// Calls whose input flag was BUFFER_SILENT but whose content was non-zero
     /// (engine dirty-silent buffers) — count and max input peak (diagnostics).
     pub silent_dirty_calls: u32,
     pub silent_dirty_max_in: f32,
+    /// Number of frames where the RT side saw `u32ValidFrameCount > max_frame_count`
+    /// (transition / bypass paths); added to `ProcessStatistics::frame_count_clamped`.
+    pub frame_count_clamped: u32,
 }
 ```
+
+> **`reload_event` lifecycle**: the reload-request event is an `ApoObject` field (an
+> `AtomicUsize` atomic mirror, auto-reset, initially non-signaled). `ApoObject::new` creates it
+> via `reload::create_reload_event` and it lives as long as the object. The RT-side
+> `signal_reload` only reads the atomic and calls `SetEvent` (zero allocation, zero locks, no
+> I/O; a 0 handle skips the signal). The watcher thread borrows the same handle during its
+> `wait_event` cycle and never owns closing it. `Drop` first stops the watcher via
+> `stop_watcher_state` and joins it, then `close_reload_event` swaps the slot to 0 and calls
+> `CloseHandle` once (idempotent); `reload_event_closes` is a test observation counter.
 
 > **R1 (retired chain, v6.9)**: at the transition-completion frame the RT thread only does
 > `inner.retired_chain = inner.outgoing_chain.take()` — moving Box ownership (zero
@@ -492,7 +509,8 @@ Step 9  guard.disarm()  (success — no rollback)
 5. last_lock_key is deliberately KEPT (chain reuse across relocks; see 7.1.9 Step 3)
 6. stop the watcher (reload::stop_watcher — SetEvent + join + close handles; idempotent)
 7. flush the RT dump to disk (rtdump::rt_dump_flush) and log the cycle diagnostics
-   (rt_max_call_ms, last_calls ring, hot peaks, silent-dirty counters)
+   (last_calls ring with call sequence numbers, hot=(out,in,call), silent-dirty counters,
+   clamped counters)
 ```
 
 ### 7.1.11 `APOProcess`
@@ -557,8 +575,8 @@ apo_process_inner:
                      &mut temp_buffers)   (buffer evaluation → silence short-circuit →
        deinterleave → chain → interleave; errors → apply_error_policy + log)
     7. startup fade: apply_startup_fade (mute-hold 100 ms, ramp 0 ms — see inner fields)
-    8. RT diagnostics: record_rt_call (last_calls ring), rt_max_call_ms, hot peaks,
-       silent-dirty detection (SILENT_DIRTY_THRESHOLD = 1e-3), optional rt_dump_push
+    8. RT diagnostics: record_rt_call (last_calls ring with seq and hot_call_seq),
+       hot peaks, silent-dirty detection (SILENT_DIRTY_THRESHOLD = 1e-3), optional rt_dump_push
 ```
 
 > **错误恢复**（pipeline 4.6）：`Ok` 直接返回；`Err` 时 `error_count++`，随后旁路（输入复制到输出并清零尾部）或静音（输出清零）。

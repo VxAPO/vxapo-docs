@@ -145,8 +145,21 @@ pub struct ApoObjectState {   // 已移除——仅历史参考
 > **v9.15 修订（SILENT 输入权威化 + 诊断）**：输入 `BUFFER_SILENT` 时**内容不可信**
 > （引擎可能复用上一帧缓冲，残留本 APO 上一帧输出）——正常路径与过渡路径均按全零处理，
 > 输出强制清零 + `BUFFER_SILENT`（对齐 EAPO C11）；UNLOCK 日志记录最近 8
-> 次调用的输入/输出峰值与缓冲标志、锁定周期峰值高水位 `hot=(out,in,secs)` 及脏静音缓冲计数
-> `silent_dirty=(calls,max_in)`（v9.15 爆音定位实证）。
+> 次调用的输入/输出峰值与缓冲标志（首列为调用序号）、锁定周期峰值高水位 `hot=(out,in,call)` 及脏静音缓冲计数
+> `silent_dirty=(calls,max_in)`；`call` 为高水位帧的调用序号（v9.15 爆音定位实证）。
+>
+> **RT 诊断口径**：`last_calls` 为最近 8 次调用的环形数组 `(seq,frames,in_flags,in_peak,out_flags,out_peak)`，
+> 首列 `seq` 由 RT 侧 `last_call_idx + 1` 维护，同一锁定周期内从 1 起逐次递增，记录路径不读系统时钟；
+> `hot_out_peak` / `hot_in_peak` / `hot_call_seq` 输出为 `hot=(out,in,call)`。
+> `UnlockForProcess` 的 `UNLOCK` 日志不含耗时或秒级字段，只输出调用序号、峰值与计数：
+> `silent_dirty=(calls,max_in)` 与 `clamped=(normal,rt)` 保持统计语义。
+
+> **`reload_event` 生命周期**：重载请求事件是 `ApoObject` 的字段（`AtomicUsize` 原子镜像，
+> auto-reset，初态 non-signaled）。`ApoObject::new` 经 `reload::create_reload_event` 创建，随对象存续；
+> RT 侧 `signal_reload` 只做原子读 + `SetEvent`（零分配、零锁、零 I/O，满足 RT 契约），`0` 表示创建失败时跳过置位；
+> watcher 线程在 `wait_event` 周期借用同一句柄，不拥有关闭权。`ApoObject` 的 `Drop` 先经 `stop_watcher_state`
+> 停 watcher 并 join，再经 `close_reload_event` 原子交换清零并 `CloseHandle` 一次（重复关闭无副作用）；
+> `reload_event_closes` 为测试观测计数。
 
 ---
 
@@ -180,6 +193,9 @@ pub struct ApoObject {
     /// watcher 运行时状态（外部驱动模型）：Lock 末尾启动，Unlock 时停止。
     /// Arc<Mutex>：&self 可写 + 可移入线程。
     watcher_state: Arc<Mutex<WatcherState>>,
+    /// 重载请求事件句柄的原子镜像（auto-reset）：ApoObject::new 创建，Drop 关闭。
+    /// RT 侧只读 + SetEvent；watcher 周期只借用同一句柄。0 表示创建失败。
+    reload_event: AtomicUsize,
     /// 子 APO（Initialize 时创建；失败降级为 None）。
     /// Arc<Mutex>：&self 可写；RT 路径在锁 inner 前先短暂取锁。
     pub(crate) child_apo: Arc<Mutex<Option<ChildApo>>>,
@@ -191,7 +207,7 @@ impl ApoObject {
     /// （共享 Arc 字段；以 Arc::as_ptr(&mutex) 作为稳定诊断地址，代替 &ApoObject）。
     pub fn hot_reload(&self);
 }
-impl Drop for ApoObject { /* ref_count::decrement() */ }
+impl Drop for ApoObject { /* 先停 watcher 并 join，再关闭 reload_event 一次；最后 ref_count::decrement() */ }
 
 pub struct ApoObjectInner {
     pub current_chain: Box<Chain>,
@@ -694,7 +710,7 @@ fn UnlockForProcess(&self) -> HRESULT {
     // v7.9（P0-4）：**停止 watcher**（生命周期随锁定周期，7.1.8 约定）。
     // unlocked 期间无音频流，配置热重载无意义；重新 Lock 必然重读 config
     // 建立新基线，unlocked 期间的变更在重新 Lock 时自然生效。
-    // v7.10：stop_watcher（SetEvent + join + close），见下方定义。
+    // stop_watcher（SetEvent + join + close）：停 watcher 并关闭其线程与事件句柄。
     drop(inner);
     self.stop_watcher();
     S_OK

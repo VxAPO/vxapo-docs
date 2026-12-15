@@ -585,7 +585,7 @@ pub fn uninstall_endpoint(device_guid: &str) -> Result<()>;
 The whole install runs under a `Transaction` (reverse-order rollback on Drop); any step
 failure rolls back automatically.
 
-**Uninstall flow** (v8.5 added key deletion; v8.9 implementation alignment — only delete VxAPO CLSIDs / restore only when empty / never override a taker):
+**Uninstall flow** (deletes only VxAPO CLSIDs; does not write back third-party APOs; restores the Microsoft SysFx template, then deletes the info area):
 
 **Uninstall semantics (clarified + measured 2026-08-04)**: uninstall only "the parts that
 certainly belong to VxAPO", never touching other APOs:
@@ -607,11 +607,15 @@ certainly belong to VxAPO", never touching other APOs:
    opens FxProperties itself); the current handle is already the FxProperties key, so use
    `read_slot_value` directly on fx_key (measured 2026-08-04: leftover VxAPO CLSIDs after
    uninstall came from exactly this mistake).
-3. **Restore backups only into emptied slots**: after a VxAPO slot is deleted
-   (NoValue/NoKey), write back the install-time backup (`PreMixSlotValue`/`PostMixSlotValue`);
-   if the slot has been taken over by another APO (Guid present) → **respect the taker, do
-   not overwrite**. Uninstall is not a blind snapshot restore: EAPO and other former APOs
-   come back only through this slot-empty rule (or an explicit `snapshot restore`).
+3. **Do not write back third-party APOs** (uninstall is not a snapshot restore) —
+   former APOs such as EAPO that install backed up are restored only by `snapshot restore`
+   (`restore_snapshot_baseline`); uninstall clears only VxAPO CLSIDs. After restoring the
+   Microsoft CAPX MSFX template it deletes the whole info area
+   `HKLM\SOFTWARE\VxAPO\Child APOs\{deviceGuid}` (all backups and child records; a
+   deletion failure returns `Err`), then cleans FxProperties `ProcessingModes`, legacy values
+   `childGuid` / `allowSilentBuffer` / `autoAdjust` / `version` and `DisableEnhancements`
+   (best-effort), and finally restarts the endpoint device and ensures AudioSrv runs
+   (best-effort).
 4. **Restore the CAPX MSFX templates** (v9.0): before deleting the info area, restore the
    Microsoft StreamEffect/ModeEffect from `SysFxBackups`; without backups, fall back to the
    CAPX default CLSIDs.
@@ -636,6 +640,48 @@ struct Transaction { /* actions + committed flag */ }
 // DeleteKey uses delete_tree (idempotent, full path relative to root — the relative-handle
 // delete_sub_key silently no-ops on a full path, review #7); RestoreValue re-creates the
 // key and writes the backed-up value back.
+
+**Snapshot baseline restore primitive (`operation/restore.rs`, exported by the facade)**:
+
+```rust
+/// Result of one snapshot baseline restore. `restored_slots` records only slots actually
+/// written in this run; a slot whose current value already equals the baseline counts as
+/// satisfied and is not listed anywhere.
+#[derive(Debug, Clone, Default)]
+pub struct RestoreReport {
+    pub restored_slots: Vec<String>,            // value names written back from the baseline
+    pub empty_slots: Vec<String>,               // baseline empty and still empty
+    pub skipped_slots: Vec<(String, String)>,   // left as is, with the reason
+    pub warnings: Vec<String>,                  // non-fatal warnings
+}
+
+pub fn restore_snapshot_baseline(device_guid: &str, baseline_slots: &[SlotValue; 5]) -> Result<RestoreReport>;
+```
+
+**Restore semantics**:
+
+1. First calls `uninstall_endpoint` to uninstall VxAPO (clear VxAPO CLSIDs, restore SysFx, delete
+   the info area and ProcessingModes). Uninstall runs outside the transaction; a failed restore write
+   does not reinstall VxAPO.
+2. Locates the endpoint and opens FxProperties (a missing key is not created: baseline GUID slots
+   are reported in `empty_slots`, VxAPO baseline slots in `skipped_slots`).
+3. Inside a `Transaction`, walks `ApoSlot::ALL`:
+   - baseline is a VxAPO CLSID (PreMix or PostMix) → skipped and listed in `skipped_slots`, with a
+     hint to run `install`;
+   - baseline GUID is non-VxAPO and non-zero: currently empty → records the original value in the
+     transaction, writes `REG_SZ` and adds the name to `restored_slots`; equal to target → treated as
+     satisfied and not listed; occupied by another GUID → kept and listed in `skipped_slots`;
+   - baseline is `NoKey` / `NoValue` / all-zero GUID: currently empty → `empty_slots`; occupied by a
+     third party → kept and listed in `skipped_slots`.
+4. After the full walk succeeds, `tx.commit()`; any write failure returns `Err` immediately and the
+   transaction `Drop` rolls back already-written slots in reverse order to the post-uninstall state.
+5. The restore scope is only the 5 `FxProperties` slot occupancies; the Child APOs info area,
+   `ProcessingModes` and config switches keep their post-uninstall state.
+
+`parse_snapshot_guid` (`utils/guid.rs`, exported by the facade) parses baseline slot text into a
+`GUID`, accepting both braced and unbraced forms; `(NoKey)` / `(NoValue)` keep sentinel semantics in
+the CLI before calling it. The CLI `snapshot restore` only loads the baseline file, parses slots and
+renders the `RestoreReport`; the primitive performs the write-back.
 ```
 
 **Forbidden**: does not depend on `pipeline/`, `config/`.

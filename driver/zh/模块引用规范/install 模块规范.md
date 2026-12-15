@@ -496,8 +496,8 @@ pub fn uninstall_endpoint(device_guid: &str) -> Result<()>;
 - **v8.9 补充：被覆盖槽位名/原值无条件备份**——无论全量/非全量，
   覆盖 PreMix/PostMix 槽位前把「槽位名 + 原值」备份到信息区
   （`PreMixSlot`/`PostMixSlot` + `PreMixSlotValue`/`PostMixSlotValue`）；
-  uninstall 按此恢复被覆盖的第三方 APO（EAPO 等），否则快照恢复后槽位变 NoValue
-  （2026-08-04 实测：VxAPO 把 EAPO 弄成子 APO 后另一软件又覆盖父槽位 → 卸载需恢复 EAPO）。
+  卸载不按此备份写回第三方 APO（见下方卸载流程）；第三方 GUID 由 `snapshot restore`（`restore_snapshot_baseline`）按快照基线写回空槽位，
+  否则快照恢复后槽位变 NoValue（2026-08-04 实测：VxAPO 把 EAPO 弄成子 APO 后另一软件又覆盖父槽位 → 旧卸载曾恢复 EAPO；现行卸载只恢复微软 SysFx 模板，第三方槽位写回归 `snapshot restore`）。
 
 **0a. 前置（v8.10，driver 全流程收口）**：
 - `DisableProtectedAudioDG=1`（`install/audiodg::disable`）——audiodg 创建 APO 实例前检查，缺值拒载；
@@ -551,7 +551,7 @@ pub fn uninstall_endpoint(device_guid: &str) -> Result<()>;
 
 整个安装在 `Transaction`（Drop 时逆序回滚）保护下执行，任何步骤失败时自动回滚。
 
-**卸载流程**（v8.5 补删键；v8.9 实现对齐——只删 VxAPO CLSID/删空才恢复/接管者不覆盖）：
+**卸载流程**（只删 VxAPO 自己的 CLSID；不写回第三方 APO；恢复微软 SysFx 模板后删除信息区）：
 
 **卸载语义（2026-08-04 明确+实测）**：只卸载「能确定属于 VxAPO 的部分」，绝不碰其他 APO：
 0. **先停 AudioSrv**（`install/audiodg::stop_audio_service`）——作用**不是**解锁：写/删
@@ -567,8 +567,11 @@ pub fn uninstall_endpoint(device_guid: &str) -> Result<()>;
    **注意**：不能用 `read_all_slots`（期望端点根键、内部再 open FxProperties）；当前句柄已是
    FxProperties 键，需用 `read_slot_value` 直接在 fx_key 上读（2026-08-04 实测：uninstall 后
    slot 残留 VxAPO CLSID 即此因）
-3. **不写回第三方 APO**（v8.10，2026-08-05 纠正：**卸载 ≠ 快照恢复**）——
-   install 时备份的 EAPO 等前任 APO 只在 `snapshot restore` 时恢复；卸载只清 VxAPO 自己的 CLSID
+3. **不写回第三方 APO**（**卸载 ≠ 快照恢复**）——
+   install 时备份的 EAPO 等前任 APO 只在 `snapshot restore` 时恢复；卸载只清 VxAPO 自己的 CLSID。
+   卸载恢复微软 CAPX MSFX 模板后删除整个信息区（含所有备份与 child 记录；删除失败返回 `Err`），
+   再清理 FxProperties 的 `ProcessingModes`、旧遗留值 `childGuid` / `allowSilentBuffer` / `autoAdjust` / `version`
+   与 `DisableEnhancements`（best-effort），最后定向重启端点并确保 AudioSrv 运行（best-effort）。
 4. **恢复 CAPX MSFX 模板**（v9.0）：先于删除信息区执行，按 `SysFxBackups` 恢复微软
    StreamEffect/ModeEffect；无备份时按 CAPX 默认 CLSID 兜底
 5. 删除信息区 `HKLM\SOFTWARE\VxAPO\Child APOs\{deviceGuid}` 整个键（v8.5 产品意图：
@@ -588,6 +591,40 @@ enum RollbackAction {
 struct Transaction { ... }
 // Drop 时未 commit 则逆序执行全部回滚动作
 ```
+
+
+**快照基线恢复原语（`operation/restore.rs`，facade 导出）**：
+
+```rust
+/// 一次快照基线恢复的结果。`restored_slots` 只记录本次实际写入的槽位；当前值与基线
+/// 相等的槽位视为已满足，不记入任何列表。
+#[derive(Debug, Clone, Default)]
+pub struct RestoreReport {
+    pub restored_slots: Vec<String>,            // 本次写回基线 GUID 的槽位值名
+    pub empty_slots: Vec<String>,               // 基线为空且当前仍为空的槽位值名
+    pub skipped_slots: Vec<(String, String)>,   // 保留现状的槽位及原因
+    pub warnings: Vec<String>,                  // 未致命的告警
+}
+
+pub fn restore_snapshot_baseline(device_guid: &str, baseline_slots: &[SlotValue; 5]) -> Result<RestoreReport>;
+```
+
+**恢复语义**：
+
+1. 先调用 `uninstall_endpoint` 卸载 VxAPO（清 VxAPO CLSID、恢复 SysFx、删信息区与 ProcessingModes）；
+   卸载在事务之外执行，恢复写入失败不会重新安装 VxAPO。
+2. 定位端点并打开 FxProperties（键缺失时不创建，基线 GUID 槽位记入 `empty_slots`，VxAPO 基线槽位记入 `skipped_slots`）。
+3. 在 `Transaction` 内逐槽位（`ApoSlot::ALL`）处理：
+   - 基线为 VxAPO CLSID（PreMix 或 PostMix）→ 跳过并记入 `skipped_slots`，提示运行 `install` 重新安装；
+   - 基线 GUID 非 VxAPO 且非全零：当前为空 → 事务登记原值后写 `REG_SZ` 并记入 `restored_slots`；
+     当前等于目标 → 视为已满足、不记入任何列表；当前为其他 GUID → 保留现状并记入 `skipped_slots`；
+   - 基线为 `NoKey` / `NoValue` / 全零 GUID：当前为空 → 记入 `empty_slots`；当前被第三方占用 → 保留现状并记入 `skipped_slots`。
+4. 全部遍历成功后 `tx.commit()`；任一写入失败立即返回 `Err`，事务 `Drop` 逆序回滚已写槽位到卸载后的状态。
+5. 恢复范围仅限 `FxProperties` 的 5 个槽位占用；Child APOs 信息区、`ProcessingModes`、配置开关保持卸载后的状态。
+
+`parse_snapshot_guid`（`utils/guid.rs`，facade 导出）解析快照基线里的槽位文本为 `GUID`：兼容带花括号与
+不带花括号两种形态；`(NoKey)` / `(NoValue)` 由 CLI 在调用前保持哨兵语义。CLI `snapshot restore` 只负责
+读取基线文件、解析槽位与渲染 `RestoreReport`；写回由本原语完成。
 
 **禁止**：不依赖 `pipeline/`、`config/`
 
