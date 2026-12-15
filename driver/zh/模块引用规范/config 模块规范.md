@@ -294,12 +294,12 @@ fn normalize_number(f: f64) -> String { ... }
 /// 监控到的变更事件类型。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchEvent {
-    /// 监控目录内发生变更（**目录级通知**——`FindFirstChangeNotificationW`
-    ///   不提供具体文件名（v7.9 澄清），无法逐文件过滤）。
-    /// 触发方（object/apo.rs hot_reload）重新解析 config.toml，经 spec 指纹
-    /// 比对决定是否真正切换（内容未变 → 幂等跳过，无听感副作用）。
-    DirectoryChanged(PathBuf),    // watch_dir
-    RegistryChanged,              // 保留：poll_registry 哈希兜底（低频）
+    /// 目录发生变更（去重窗口已过，通知句柄已重置）或重载请求事件置位。
+    DirectoryChanged,
+    /// 限时等待到期且无事件，调用方据此做待重载的节拍重试。
+    Timeout,
+    /// shutdown 事件置位或句柄失效，调用方应退出循环。
+    Shutdown,
 }
 
 /// 配置目录变更监控器（v7.8/v7.9/v7.10 事件驱动——**外部驱动模型**）。
@@ -331,21 +331,29 @@ impl ConfigWatcher {
     ///   4. FindNextChangeNotification → WaitForMultipleObjects(1, handle, 10ms)【去重】
     ///   5. 循环（spec 指纹短路 + 加载闸门由 reloading 防覆盖）
     ///   `shutdown_event` 置位 → 返回 None/false → 线程退出
-    pub fn new(watch_dir: PathBuf, shutdown_event: HANDLE) -> Self;
+    pub fn new(watch_dir: PathBuf, shutdown_event: HANDLE, reload_event: HANDLE) -> Self;
 
-    /// 等待并处理一个事件（阻塞直到文件变更或 shutdown）。
-    /// 返回 false 表示 shutdown（`shutdown_event` 已置位，调用方线程应退出）。
+    /// 等待下一个事件：目录变更、重载请求或 shutdown（无限等待）。
+    pub fn wait_event(&mut self) -> WatchEvent;
+
+    /// 限时等待目录变更、重载请求或 shutdown，最多 timeout_ms；超时返回 Timeout。
+    pub fn wait_event_timeout(&mut self, timeout_ms: u32) -> WatchEvent;
+
+    /// 测试辅助：wait_event 的布尔包装（true = DirectoryChanged）。
+    #[cfg(test)]
     pub fn wait_and_handle(&mut self) -> bool;
 
-    /// 检查注册表变更（哈希比对，低频；与目录监控并行）。
-    pub fn poll_registry(&mut self, current_hash: u64) -> Option<WatchEvent>;
-
-    /// 停止监控并释放句柄（`FindCloseChangeNotification` + `CloseHandle`）。
-    /// **不 join 线程**——join 由调用方（`object 7.1.10 stop_watcher`）负责：
-    /// 先 `SetEvent(shutdown_event)` → join 线程 → 再 `watch.shutdown()`（v7.10 澄清）。
-    pub fn shutdown(self);
+    /// 测试辅助：置位 shutdown 并关闭通知句柄（shutdown_event 由调用方持有并关闭）。
+    #[cfg(test)]
+    pub fn shutdown(&mut self);
 }
 ```
+
+> **待重载节拍**：watcher 线程在 `pending_reload=true` 且过渡未结束时，用
+> `wait_event_timeout(250ms)` 等事件或节拍到期后重试，重试频率上限约 4 次/秒；
+> 过渡结束帧由 RT 侧 `signal_reload` 置位 reload_event 立即唤醒，目录事件与
+> shutdown 同样立即唤醒。`pending(transition)` 诊断日志仅在待重载由无到有时写一次，
+> 避免过渡卡住时日志刷屏；`RELOAD spec-same` 每次事件仍按实际检查记录。
 
 > **目录级语义（v7.9 澄清，P0-4）**：`FindFirstChangeNotificationW` 是**目录级通知**——
 > 只告知"监控目录下有变更"，**不提供具体文件名**（文件名信息只有 `ReadDirectoryChangesW`

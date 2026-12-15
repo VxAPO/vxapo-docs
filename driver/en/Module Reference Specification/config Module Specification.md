@@ -269,13 +269,12 @@ latency and wasted CPU).
 /// Change events reported by the watcher.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WatchEvent {
-    /// A change occurred inside the watched directory (**directory-level notification** —
-    /// `FindFirstChangeNotificationW` provides no file name, so per-file filtering is
-    /// impossible). The trigger (object/apo.rs hot_reload) re-parses config.toml and uses
-    /// the spec fingerprint comparison to decide whether to really switch (unchanged
-    /// content → idempotent skip, no audible side effect).
-    DirectoryChanged(PathBuf),    // watch_dir
-    RegistryChanged,              // kept: poll_registry hash fallback (low frequency)
+    /// Directory changed (dedup window elapsed, notify handle reset) or the reload-request event fired.
+    DirectoryChanged,
+    /// Timed wait expired with no event; the caller uses it as the pending-reload retry tick.
+    Timeout,
+    /// Shutdown event set or handle invalid; the caller exits its loop.
+    Shutdown,
 }
 
 /// Config directory change watcher (v7.8/v7.9/v7.10 event-driven — externally driven).
@@ -301,20 +300,20 @@ impl ConfigWatcher {
     ///   its thread)
     /// If `FindFirstChangeNotificationW` fails (e.g. directory missing), the notify handle
     /// is invalid and `wait_and_handle` immediately returns false (equivalent to no watch).
-    pub fn new(watch_dir: PathBuf, shutdown_event: HANDLE) -> Self;
+    pub fn new(watch_dir: PathBuf, shutdown_event: HANDLE, reload_event: HANDLE) -> Self;
 
     /// The notification handle (for caller-side validity checks).
     pub fn notify_handle(&self) -> HANDLE;
 
-    /// Waits for and processes one event (blocks until a change or shutdown).
-    /// Returns true: directory changed (notify handle reset, may wait again).
-    /// Returns false: shutdown set, invalid handle, or wait failure.
-    /// If `FindNextChangeNotification` fails, the handle is rebuilt once (self-healing);
-    /// only if the rebuild also fails does it return false — never spins.
-    pub fn wait_and_handle(&mut self) -> bool;
+    /// Waits for the next event: directory change, reload request, or shutdown (infinite wait).
+    pub fn wait_event(&mut self) -> WatchEvent;
 
-    /// Checks registry changes (hash comparison, low frequency). Test-only (`#[cfg(test)]`).
-    pub fn poll_registry(&mut self, current_hash: u64) -> Option<WatchEvent>;
+    /// Timed wait for directory change, reload request, or shutdown up to timeout_ms; Timeout on expiry.
+    pub fn wait_event_timeout(&mut self, timeout_ms: u32) -> WatchEvent;
+
+    /// Test helper: boolean wrapper of wait_event (true = DirectoryChanged).
+    #[cfg(test)]
+    pub fn wait_and_handle(&mut self) -> bool;
 
     /// Stops watching and releases the handle. Test-only (`#[cfg(test)]`); in production
     /// the APO object sets the shutdown event and drops the watcher, whose `Drop` closes
@@ -322,6 +321,13 @@ impl ConfigWatcher {
     pub fn shutdown(&mut self);
 }
 ```
+
+> **Pending-reload retry tick**: while `pending_reload=true` and a transition is still in flight,
+> the watcher thread waits with `wait_event_timeout(250ms)` and retries on event or timeout, capping
+> retries at about 4 per second. The transition-completion frame signals `reload_event` from the RT
+> side to wake it immediately; directory events and shutdown also wake it immediately. The
+> `pending(transition)` diagnostic line is written once when pending goes from clear to set, so a
+> stuck transition does not flood the log; `RELOAD spec-same` is still logged per actual check.
 
 > **Directory-level semantics (v7.9)**: `FindFirstChangeNotificationW` is a
 > directory-level notification — it only says "something changed under the watched
