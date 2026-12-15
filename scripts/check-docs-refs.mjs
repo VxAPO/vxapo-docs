@@ -235,6 +235,40 @@ for (const [term, clLine] of removed) {
 }
 console.log(`\n移除项 ${removed.size} 个，其中 ${hits} 个仍被其它文档提及。`);
 
+// === C. zh/en 结构对照（提示项，不参与退出码） ===
+console.log("\n=== C. zh/en 成对文档章节数对照（提示项） ===");
+const PAIRS = [
+  ["app/zh/App 引用规范.md", "app/en/App Reference Specification.md"],
+  ["cli/zh/CLI 引用规范.md", "cli/en/CLI Reference Specification.md"],
+  ["driver/zh/架构与模块规范.md", "driver/en/Architecture and Module Specification.md"],
+  ["driver/zh/配置与DSP设计.md", "driver/en/Configuration and DSP Design.md"],
+  ["driver/zh/安装与排障.md", "driver/en/Installation and Troubleshooting.md"],
+  ["driver/zh/代码格式规范.md", "driver/en/Code Format Specification.md"],
+  ["driver/zh/代码审查摘要.md", "driver/en/Code Review Summary.md"],
+  ["driver/zh/模块引用规范/config 模块规范.md", "driver/en/Module Reference Specification/config Module Specification.md"],
+  ["driver/zh/模块引用规范/install 模块规范.md", "driver/en/Module Reference Specification/install Module Specification.md"],
+  ["driver/zh/模块引用规范/object 模块规范.md", "driver/en/Module Reference Specification/object Module Specification.md"],
+  ["driver/zh/模块引用规范/pipeline 模块规范.md", "driver/en/Module Reference Specification/pipeline Module Specification.md"],
+  ["driver/zh/模块引用规范/sys 模块规范.md", "driver/en/Module Reference Specification/sys Module Specification.md"],
+  ["driver/zh/模块引用规范/telemetry 模块规范.md", "driver/en/Module Reference Specification/telemetry Module Specification.md"],
+  ["driver/zh/模块引用规范/utils 模块规范.md", "driver/en/Module Reference Specification/utils Module Specification.md"],
+  ["overview/zh/项目概览.md", "overview/en/Project Overview.md"],
+];
+const headingCount = (rel) => {
+  const full = path.join(DOCS, rel);
+  if (!fs.existsSync(full)) return null;
+  return fs.readFileSync(full, "utf8").split(/\r?\n/).filter((l) => /^#{1,4} /.test(l)).length;
+};
+let parityDiff = 0;
+for (const [zh, en] of PAIRS) {
+  const a = headingCount(zh);
+  const b = headingCount(en);
+  if (a === null || b === null) continue;
+  const line = `${zh}  ${a} 标题  ↔  ${en}  ${b} 标题`;
+  if (a !== b) { parityDiff++; console.log(`  ~ ${line}（差 ${Math.abs(a - b)}）`); }
+}
+console.log(`章节数不一致的成对文档：${parityDiff} / ${PAIRS.length}`);
+
 if (totalBad > 0 || totalDead > 0) {
   if (NO_FAIL) process.exit(0);
   console.error(`\n✗ 文档引用检查未通过：未标注失效 ${totalBad} 条，悬空互链 ${totalDead} 条。`);
