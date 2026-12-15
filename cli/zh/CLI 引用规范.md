@@ -257,7 +257,7 @@ resolve_device(device_ref) -> (device_guid, device_name, connection_name)
 
 ## 四.5 GUID 友好名称（补充 2026-08-04）
 
-CLI 的 `knowledge.rs` 需**扩充 APO CLSID → 产品名映射**，使 `list/status` 能友好显示槽位中被
+CLI 的 `knowledge/clsid.rs` 需**扩充 APO CLSID → 产品名映射**，使 `list/status` 能友好显示槽位中被
 EAPO/VxAPO 占用的 CLSID（当前 `SYSTEM_APO_CLSIDS` 无友好名，槽位显示只有 `{d04e05a6...}` 属性名）。
 
 ### 4.5.1 EAPO / VxAPO pre/postmix CLSID（源码确认）

@@ -561,10 +561,10 @@ apo_process_inner:
        silent-dirty detection (SILENT_DIRTY_THRESHOLD = 1e-3), optional rt_dump_push
 ```
 
-> **`apply_error_policy`** (pipeline 4.6): `Ok` → nothing; `Err` → `error_count++` then
-> Bypass (copy input → output, zero the tail) or Silence (zero the output). Production
-> constructs Bypass only (the Silence variant is a dead cluster kept as the documented
-> policy for RT-safety breaches).
+> **错误恢复**（pipeline 4.6）：`Ok` 直接返回；`Err` 时 `error_count++`，随后旁路（输入复制到输出并清零尾部）或静音（输出清零）。
+> 生产路径仅构造旁路。
+
+
 
 ### 7.1.12 `CalcInputFrames` / `CalcOutputFrames` (lock-free design)
 

@@ -298,7 +298,7 @@ config.toml)
 
 ## 4.5 GUID friendly names (added 2026-08-04)
 
-The CLI's `knowledge.rs` maintains an **APO CLSID → product name mapping** so `list`/`status`
+The CLI's `knowledge/clsid.rs` maintains an **APO CLSID → product name mapping** so `list`/`status`
 can show friendly names for slots occupied by EAPO/VxAPO CLSIDs (system APO property names have no
 friendly names and would only display as `{d04e05a6...}`).
 
