@@ -1,0 +1,12 @@
+{
+  "name": "vxapo-docs",
+  "private": true,
+  "version": "0.1.0",
+  "description": "VxAPO 项目文档与检查脚本",
+  "scripts": {
+    "check:refs": "node scripts/check-docs-refs.mjs --full",
+    "check:readmes": "node scripts/check-readmes.mjs",
+    "check:readmes:ste": "node scripts/check-readmes.mjs --ste",
+    "check": "npm run check:refs && npm run check:readmes"
+  }
+}

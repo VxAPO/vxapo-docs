@@ -1,0 +1,23 @@
+#!/bin/sh
+# 提交前门禁：文档引用检查。未过则拒绝提交。
+#
+# 本 hook 不随 clone 传播，新克隆的机器先执行一次：
+#     git config core.hooksPath .githooks
+#
+# 只检查，不自动改写。
+
+set -e
+
+# ── 文档引用 ──
+if command -v node >/dev/null 2>&1 && [ -f scripts/check-docs-refs.mjs ]; then
+    if ! node scripts/check-docs-refs.mjs --full >/dev/null 2>&1; then
+        echo "" >&2
+        echo "✗ 文档引用检查未通过，提交被拒绝。" >&2
+        echo "" >&2
+        echo "  逐条查看：  node scripts/check-docs-refs.mjs --full" >&2
+        echo "" >&2
+        exit 1
+    fi
+fi
+
+exit 0
