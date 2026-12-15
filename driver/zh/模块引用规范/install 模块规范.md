@@ -834,3 +834,11 @@ pub fn migrate_install(
 - 新增/读取身份**不改变** APO 加载：加载只看 `FxProperties` 槽位。
 
 **禁止**：依赖 `pipeline/`、`config/`；写入 `MMDevices`（端点键只读）。
+
+---
+
+## 硬性约束
+
+1. 不依赖 pipeline/config。
+2. 设备枚举必须经 `install/device/info::enumerate_devices`。
+3. 注册表写入经 `operation.rs` 事务；不直接做临时注册表修改。
