@@ -9,21 +9,22 @@
 
 ## 一、现有 CLI 现状（源码实读）
 
-### 1.1 文件结构（vxapo-cli/src，9 文件）
+### 1.1 源码结构（vxapo-cli，当前模块划分）
 
-```
+```text
 vxapo-cli/
-├── Cargo.toml          # 依赖 winreg = "0.52" + vxapo-driver（path = "../vxapo-driver"）+ windows
-├── src/
-│   ├── main.rs         # 入口：无参数 → 交互菜单；带子命令 → 命令行自动化
-│   ├── commands.rs     # 命令层：list/status、install、uninstall、config、snapshot、help
-│   ├── app.rs          # 查看模式 App 状态（endpoints 列表 + refresh）
-│   ├── display.rs      # 端点列表/详情打印
-│   ├── endpoint.rs     # 端点查询（独立 winreg 枚举，查看模式保留）
-│   ├── knowledge.rs    # 已知 GUID/CLSID 知识库
-│   ├── probe.rs        # 探测辅助
-│   ├── reg.rs          # 注册表读取辅助
-│   └── regdump.rs      # 端点注册表转储（[x] 命令）
+├── Cargo.toml          # workspace 根：vxapo-driver path 依赖 + vxapo-protocol + windows + serde
+├── protocol/           # vxapo-protocol crate：CLI 与 App 共用的 --json 输出契约
+└── src/
+    ├── main.rs         # 入口与 help 文本：无参数 → 交互菜单；带子命令 → 命令行自动化
+    ├── args/           # 参数解析与分派（parser.rs / dispatch.rs）
+    ├── commands/       # 命令层：install / uninstall / status / config / snapshot / stale / register / effects / admin / device / convert
+    ├── verify.rs + verify/   # install --verify：事件、管道、触发、计分、看门狗、回滚判定
+    ├── mode.rs         # InstallMode 文本映射
+    ├── i18n.rs         # 中英文文案
+    ├── knowledge/      # GUID/CLSID 知识库与属性解码
+    ├── tui.rs + tui/   # 交互终端菜单
+    └── viewer/         # 端点只读查看、注册表转储、探测辅助
 ```
 
 ### 1.2 现有命令能力
@@ -34,25 +35,25 @@ vxapo-cli/
 | `list` / `status` | 枚举设备并显示 GUID、版本、模式、5 槽位、EAPO/失守状态；支持 `--json`（含 `device_id` 设备实例 ID） | 有 |
 | `install -d <device> [--mode ...] [--no-child] [--verify] [--timeout=<sec>] [--progress-file=<path>]` | 安装/重装（自动探测模式、快照基线、自动注册 driver、自动导入 config；`--verify` 走验证闭环） | 有 |
 | `uninstall -d <device>` | 卸载（停止音频服务、清槽位、回读验证、快照 diff；端点键已被移除时转残留清理） | 有 |
-| `config set/show` | 写/读 `C:\ProgramData\VxAPO\{GUID}\config.toml` | 有 |
-| `snapshot diff/restore/create`（别名 `changes`/`baseline`） | 注册表基线快照、diff、恢复（restore 基于卸载清槽位） | 有 |
+| `config set/show/convert` | 写/读 `C:\ProgramData\VxAPO\{GUID}\config.toml`、旧文本配置转 TOML | 有 |
+| `snapshot diff/restore/create`（别名 `changes`/`baseline`） | 注册表基线快照、diff、restore（先卸载 VxAPO，再按基线把非 VxAPO 第三方 GUID 写回空槽，见 4.4.2 与 Phase C） | 有 |
 | `stale list/migrate/cleanup/fix-acl` | 旧 GUID 残留列表、迁移到当前端点、清理孤儿记录、修 config ACL | 有 |
-| `[0-N]` 选择端点 | 查看模式进入端点详情子菜单 | 有 |
+| `help` / `--help` / `-h` | 打印子命令与选项帮助（含 `snapshot restore` 新语义） | 有 |
 | `[x]` 查看注册表 | 转储端点注册表键 | 有 |
 | `[r]` 刷新 / `[q]` 退出 | 重新枚举 / 退出 | 有 |
 
 **现状**：CLI 已具备 install/uninstall/config/snapshot/status 能力，并依赖 `vxapo-driver` 的
 `install::device::info::enumerate_devices`、`install::selector::operation` 等 API；不再只是纯交互式诊断工具。
 
-> `stale` 已实现但尚未列入 `vxapo-cli help` 的文本输出（`print_help` 未同步），
-> 交互菜单内直接输入 `stale list` 等子命令可正常执行。
+> `help` 文本已列出 `list/status`、`install`、`uninstall`、`config set/show/convert`、
+> `snapshot diff/restore/create`、`stale list|migrate|cleanup|fix-acl`、`register`、`effects schema`、`--json` 与 `--lang`。
 
 ---
 
 ## 二、driver 可复用 API（源码实读确认）
 
-`vxapo-driver` 的模块全部是 `pub(crate)`，对外只经 `src/lib.rs` 末尾的 facade（14 条 `pub use`，
-41 个对外条目）暴露。CLI 只能调用 facade 登记过的条目，例如 `vxapo_driver::enumerate_devices`、
+`vxapo-driver` 的模块全部是 `pub(crate)`，对外只经 `src/lib.rs` 末尾的 facade（16 条 `pub use`，
+48 个对外条目）暴露。CLI 只能调用 facade 登记过的条目，例如 `vxapo_driver::enumerate_devices`、
 `vxapo_driver::install_endpoint`、`vxapo_driver::RegKey`；需要新的内部 API 时先在 driver 的
 `lib.rs` 登记。facade 全量清单：
 
@@ -65,9 +66,11 @@ vxapo-cli/
 | 残留记录（`install/device/stale`） | `MigrationReport`、`StaleInstall`、`cleanup_orphan`、`fix_config_acl`、`list_stale_installs`、`snapshot_dir` |
 | 配置路径（`object/apo/config`） | `device_config_path` |
 | 效果器参数表（`pipeline/dsp/specs`） | `EffectParamSpec`、`EffectSpec`、`effect_param_specs` |
-| 安装事务（`install/selector/operation`） | `InstallConfig`、`install_endpoint`、`migrate_install`、`uninstall_endpoint`、`write_install_config` |
+| 安装事务与快照恢复（`install/selector/operation`） | `InstallConfig`、`RestoreReport`、`install_endpoint`、`migrate_install`、`restore_snapshot_baseline`、`uninstall_endpoint`、`write_install_config` |
 | COM 注册（`object/dll_exports`、`object/vx_reg_props`） | `register_apo_with_path`、`CLSID_VXAPO_POST_MIX`、`CLSID_VXAPO_PRE_MIX` |
 | GUID 与注册表（`sys/com/prelude`、`sys/registry`） | `guid_to_string`、`RegKey`、`RegValue` |
+| 注册表路径与值名（`sys/reg_paths`） | `VXAPO_REG_ROOT`、`DEVICE_TEST_PIPE_VALUE`、`clsid_inproc_server_path`、`audio_engine_apo_path` |
+| 快照 GUID 解析（`utils/guid`） | `parse_snapshot_guid` |
 | 错误类型（`utils/vx_error`） | `VxApoError` |
 
 以下各节按分组列出 CLI 实际调用的入口与签名：
@@ -211,6 +214,12 @@ resolve_device(device_ref) -> (device_guid, device_name, connection_name)
 | `config set -d <device> -f <file>` | 写 `C:\ProgramData\VxAPO\{GUID}\config.toml`（v8.9/v9.11） | 文件写（driver 不提供 config 写——CLI 直接写文件） |
 | `config show -d <device>` | 读回 config.toml 内容（文件级验证） | 文件读回 |
 | `config convert <old.txt> [out.toml]` | 旧 EAPO 风格 txt → config.toml（GraphicEQ/Preamp/Wide/Aural/Reverb/Maximizer/Loudness） | 文件写 |
+| `snapshot create -d <device>` | 基线不存在时建立（已存在不覆盖；`baseline` 为别名） | 注册表读取 + 写 `%ProgramData%\VxAPO\snapshots\{guid}.json` |
+| `snapshot diff -d <device>` | 基线 vs 当前注册表变更（`--json` 输出 `{entries, summary}`） | 注册表读取 |
+| `snapshot restore -d <device>` | 先卸载 VxAPO，再把基线中非 VxAPO 的第三方 GUID 写回空槽位（仅 5 槽位，不重建 Child APOs 信息区；基线保留；输出 `RestoreReport` 清单） | `restore_snapshot_baseline`（返回 `RestoreReport`） |
+| `register` | 注册 COM CLSID 绑定与 AudioEngine APO 键 | `register_apo_with_path`、`clsid_inproc_server_path`、`audio_engine_apo_path` |
+| `stale list / migrate / cleanup / fix-acl` | 旧 GUID 残留列表 / 迁移 / 清理 / 修 config ACL | `list_stale_installs`、`migrate_install`、`cleanup_orphan`、`fix_config_acl` |
+| `effects schema [--json]` | 效果器参数表 | `effect_param_specs` |
 
 ### Phase C：快照 = 变更对比 + 基线保持（补充 2026-08-04）+ 注册表转储保留
 
@@ -243,9 +252,14 @@ resolve_device(device_ref) -> (device_guid, device_name, connection_name)
    - **安装后**：可 `snapshot diff` 列出本次安装产生的全部注册表更改（可读验证）
    - **卸载时**：对比**仍用最开始的基线**（非卸载前重照）——展示「卸载是否恢复原状/清除了什么」；
      **快照只在「下一次重新安装」时才替换**为新基线（新安装前重照）
-5. **回滚**：`snapshot restore` **基于卸载**——经 `uninstall_endpoint` 清空 5 槽位 + 删除
-   childApoPath 键（非逐值还原基线；完整恢复走 `install` 全量路径）；基线文件保留供
-   `snapshot diff` 对照；driver Transaction 已保证失败自动回滚（注册表级）
+5. **快照基线恢复（`snapshot restore`）**：CLI 先 `require_admin()` 并读取基线文件 `%ProgramData%\VxAPO\snapshots\{guid}.json`；无基线 → 拒绝（「无基线可恢复」）。
+   槽位文本由 `parse_snapshot_guid` 解析（带/不带花括号两种 GUID；`(NoKey)` / `(NoValue)` 保持哨兵语义），以 `[SlotValue; 5]` 传给 driver `restore_snapshot_baseline(guid, &slots)`，返回 `RestoreReport`。
+   - driver 先经 `uninstall_endpoint` 卸载 VxAPO（清 VxAPO CLSID、恢复微软 SysFx 模板、删 Child APOs 信息区、删 `ProcessingModes` 与旧配置值），再在 `Transaction` 内仅对 FxProperties 5 个槽位写回：
+     基线中非 VxAPO 的第三方 GUID 写入当前为空的槽位；当前已是同一 GUID 视为已满足；当前被其他 APO 占用、或基线记录为 VxAPO 自身 CLSID 的槽位保留现状并记入 `skipped_slots`；
+     基线为空且当前仍为空记入 `empty_slots`；实际写回的槽位名记入 `restored_slots`；告警记入 `warnings`。写失败时事务回滚到卸载后的状态并返回 `Err`（不重新安装 VxAPO）。
+   - 不重建 Child APOs 信息区；`ProcessingModes`、配置开关保持卸载后的状态；仅恢复 5 槽位占用。
+   - 基线文件保留供 `snapshot diff` 对照；回到安装态由 `install` 承担。
+   - 文本输出（中/英文按 `--lang`）依次打印成功行、`写回槽位（N）`、`空槽位（N）`、可选的 `跳过槽位（N）` 与 `告警（N）`，末行提示仅恢复 5 槽位、基线保留且需运行 `install` 回到安装态。
 6. **保留现有 `[x]` 注册表转储 + 诊断**：regdump/reg 辅助保留（调试工具价值）
 
 ### Phase D：P1 扩展（预留，不改 P0-7 主链）
@@ -336,38 +350,50 @@ main
 |------|------|------|
 | `{"event":"install_write","mode":"SfxMfx"}` | mode | 已写入注册表（`write_install_config`，覆盖安装；mode 输出为大写） |
 | `{"event":"service","action":"stopping\|stopped\|starting\|running"}` | action | 整服重启阶段（依赖服务感知，poll STOPPED/RUNNING） |
-| `{"event":"test","pipe":"VxAPODeviceTest_{pid}_{nanos}","mode":"..."}` | pipe | 管道已建 + `DeviceTestPipeName` 已写，开始触发 |
+| `{"event":"test","pipe":"VxAPODeviceTest_<pid>_<nanos>","mode":"..."}` | pipe | 随机管道名（`VxAPODeviceTest_{pid}_{nanos}`，`nanos` 取自系统时钟纳秒）已建 + `HKLM\SOFTWARE\VxAPO\DeviceTestPipeName` 已写，开始触发 |
 | `{"event":"test","mode":"..."}` | mode | 进入验证阶段（用户端不含计分字段；计分仅 CLI 内部用于重试与 complete） |
 | `{"event":"retry","from":"...","to":"...","reason":"..."}` | from/to | 未满分 → 覆写下一模式重试 |
+| `{"event":"phase","name":"admin"}` | name | 安装前阶段事件（`admin` / `resolve` / `snapshot` / `register` / `config` / `verify`；仅提供 `--progress-file` 时输出） |
+| `{"event":"trace","step":"..."}` | step 等 | 诊断用调试事件（进度文件与 stdout；App 忽略未知类型） |
 | `{"event":"complete","success":true,"mode":"...","score":33,"attempts":1}` | success | 成功，退出码 0 |
 | `{"event":"complete","success":false,"best_mode":"...","best_score":30,"attempts":3}` | best_* | 全部失败，保留最高分配置，退出码 1 |
 
 **流程**：
 
 ```
-install_verify(dev, config, timeout, progress_file)
+ install_verify(dev, config, timeout, progress_file, json)
+ ├─ timeout_secs = max(--timeout, 1)；deadline = now + timeout_secs（溢出则无预算上限）
+ ├─ watchdog = Watchdog::start(watchdog_secs(timeout_secs))
+ │    watchdog_secs = max(20s, timeout_secs + 30s)，封顶 24h；到点 std::process::abort()
+ ├─ saved_slots = capture_pre_install_slots(guid)   # 安装前 5 槽位原值（保留值类型）
  ├─ 模式序 = [preferred] + [sfx_efx, sfx_mfx, lfx_gfx] 去掉 preferred（EAPO 回退序）
- ├─ 每模式：
+ ├─ 每模式（超过 deadline 即停止）:
  │    ├─ write_install_config（纯注册表写入，事务保护）
  │    ├─ stop_audio_service_with_dependents(3) → start_audio_service_with_dependents(5)
- │    ├─ 建命名管道 VxAPODeviceTest（DACL: SYSTEM + Administrators + Everyone）
-│    │   + 写 HKLM\SOFTWARE\VxAPO\DeviceTestPipeName
+ │    │    （约 300ms 静默后进入管道验证）
+ │    ├─ 清理上次残留的 DeviceTestPipeName → 建随机命名管道 VxAPODeviceTest_<pid>_<nanos>
+ │    │    （8 个服务端实例；DACL = SYSTEM + Administrators + Everyone（WD）；消息模式；
+ │    │     PIPE_REJECT_REMOTE_CLIENTS 拒绝远端客户端，仅本机可连）
+ │    │   + 写 HKLM\SOFTWARE\VxAPO\DeviceTestPipeName → emit test{pipe}
  │    ├─ trigger_apo_load：IMMDevice→IAudioClient→GetMixFormat→Initialize(shared, 100ms)
  │    │   （仅 Initialize 不启动流，对齐 EAPO；E_PENDING/DEVICE_INVALIDATED 重试 5×500ms；
- │    │   无触发级超时，慢设备不受限——20s 全局看门狗兜底）
- │    ├─ 管道收集 ≤2s（固定迭代 200ms×10）：driver DLL Initialize 上报阶段 JSON
+ │    │   无触发级超时，慢设备不受限；触发在线程中执行，按设备 GUID 过滤）
+ │    ├─ 管道收集 ≤2s（按截止时间；收到全部预期阶段提前结束）：只接受 deviceGuid 匹配当前
+ │    │   端点（大小写不敏感）的消息，其他端点或空 deviceGuid 忽略；driver DLL Initialize 上报阶段 JSON
  │    ├─ 计分：premix_init 20 / postmix_init 10 / child_premix 2 / child_postmix 1
  │    │   满分 render=33、capture=22；子 APO 判据 = 注册表期望存在且收到 child_apo
  │    │   （或期望为空视为通过——无原始 APO 的干净安装也拿满分）
  │    └─ 清理：删 DeviceTestPipeName + 关管道（finally 恒清理）
- ├─ score == max → complete success:true，退出 0
+ ├─ score == max → complete success:true（带 mode/score），退出 0；--json 时追加打印 CliOk 行
  │    （不额外重启端点——服务重启已重建端点图，避免安装期间二次打断音频）
- └─ 全部失败 → uninstall_endpoint 回滚注册表 + start_audio_service_with_dependents 确保服务运行
-      → complete success:false，退出 1
+ └─ 全部失败或中途错误 → fail_verify：
+      if attempts > 0 && wrote_any → rollback_install：uninstall_endpoint 卸载 VxAPO，
+      再把 saved_slots 中仍为空的槽位写回安装前原值（不覆盖安装期间接管槽位的第三方 APO，按原值类型写；
+      无法恢复项作为告警返回）→ start_audio_service_with_dependents + ensure_audio_service_running
+      → complete success:false（带 best_mode/best_score/attempts）→ 退出 1（错误文本经 stderr 或 --json CliError）
 ```
+**超时**：全局看门狗为 `max(20s, --timeout + 30s)` 封顶 24h；`--timeout` 下限 1s。阶段预算：停服 3s、启动 5s、管道收集 ≤2s、触发仅 E_PENDING/DEVICE_INVALIDATED 重试 5×500ms（无触发级超时）。
 
-**超时**：全局看门狗 20s（任何卡死强制终止）；阶段预算：停服 3s、启动 5s、管道收集 2s、
-触发仅 E_PENDING/DEVICE_INVALIDATED 重试 5×500ms（无外层超时，避免慢设备误杀）。
 
 ### 5.2 验证流（`install` 后 → `config set` + `config show` + `status`）
 

@@ -8,29 +8,22 @@
 
 ## 1. Current CLI state (source read)
 
-### 1.1 File structure (vxapo-cli)
+### 1.1 Source structure (vxapo-cli, current modules)
 
 ```text
 vxapo-cli/
-├── Cargo.toml          # winreg = "0.52" + vxapo-driver (path = "../vxapo-driver")
-│                       # + vxapo-protocol (path = "protocol") + serde/serde_json + windows
-├── protocol/           # vxapo-protocol: the --json output contract shared with the App
+├── Cargo.toml          # workspace root: vxapo-driver path dep + vxapo-protocol + windows + serde
+├── protocol/           # vxapo-protocol crate: the --json output contract shared with the App
 └── src/
-    ├── main.rs         # entry: no args -> interactive menu; subcommand -> automation
-    ├── args.rs         # subcommand argument parsing (install/stale/config/snapshot/effects)
-    ├── commands.rs     # command layer: list/status, install, uninstall, config, snapshot,
-    │                   #   register, effects, help
-    ├── commands/       # install.rs / uninstall.rs / status.rs / snapshot.rs / register.rs /
-    │                   #   convert.rs / effects.rs
-    ├── tui.rs          # interactive terminal menu (viewer mode + driver mode)
-    ├── verify.rs       # install --verify pipeline (write -> full restart -> pipe -> scoring)
-    ├── i18n.rs         # bilingual zh/en text (tr!)
-    ├── display.rs      # endpoint list/detail printing
-    ├── endpoint.rs     # standalone winreg enumeration (kept for viewer mode)
-    ├── knowledge.rs    # known GUID/CLSID knowledge base
-    ├── probe.rs        # probe helpers
-    ├── reg.rs          # registry read helpers
-    └── regdump.rs      # endpoint registry dump ([x] command)
+    ├── main.rs         # entry and help text: no args -> interactive menu; subcommand -> automation
+    ├── args/           # argument parsing and dispatch (parser.rs / dispatch.rs)
+    ├── commands/       # command layer: install / uninstall / status / config / snapshot / stale / register / effects / admin / device / convert
+    ├── verify.rs + verify/   # install --verify: events, pipe, trigger, scoring, watchdog, rollback decision
+    ├── mode.rs         # InstallMode text mapping
+    ├── i18n.rs         # bilingual zh/en text
+    ├── knowledge/      # GUID/CLSID knowledge base and property decoding
+    ├── tui.rs + tui/   # interactive terminal menu
+    └── viewer/         # read-only endpoint viewer, registry dump, probe helpers
 ```
 
 ### 1.2 Current commands
@@ -44,7 +37,8 @@ vxapo-cli/
 | `register` | locate the bundled `vxapo_driver.dll` and (re)register the CLSID→DLL binding (idempotent; also run automatically before every install) | implemented |
 | `effects schema` | print the driver effect parameter specification (`effect_param_specs`) as JSON (`--json`) or a table; feeds the App's generated effect metadata | implemented |
 | `config set/show/convert` | write/read `C:\ProgramData\VxAPO\{GUID}\config.toml`; `convert` migrates legacy EAPO-style txt to TOML | implemented |
-| `snapshot diff/restore/create` | registry baseline snapshot, diff, restore (`changes` = `diff` alias, `baseline` = `create` alias) | implemented |
+| `help` / `--help` / `-h` | print subcommand and option help (including the new `snapshot restore` semantics) | implemented |
+| `snapshot diff/restore/create` | registry baseline snapshot, diff, restore (`changes` = `diff` alias, `baseline` = `create` alias); restore first uninstalls VxAPO, then writes non-VxAPO third-party GUIDs from the baseline into empty slots (see 4.4.2 and Phase C) | implemented |
 | `stale list/migrate/cleanup/fix-acl` | stale-GUID records: list, migrate to the current endpoint, clean up orphan records, repair config ACL | implemented |
 | `[0-N]` select endpoint | viewer-mode endpoint detail submenu | implemented |
 | `[x]` registry dump | dump endpoint registry keys | implemented |
@@ -54,16 +48,16 @@ vxapo-cli/
 `vxapo-driver` APIs such as `install::device::info::enumerate_devices` and
 `install::selector::operation`; it is no longer a pure interactive diagnostic tool.
 
-> `stale` (and `register` / `effects`) are implemented but not yet listed in the
-> `vxapo-cli help` text output (`print_help` is not synced); typing `stale list` and friends
-> in the interactive menu works.
+> The `help` text lists `list/status`, `install`, `uninstall`, `config set/show/convert`,
+> `snapshot diff/restore/create`, `stale list|migrate|cleanup|fix-acl`, `register`, `effects schema`,
+> `--json` and `--lang`.
 
 ---
 
 ## 2. Reusable driver APIs (confirmed by source read)
 
 Every `vxapo-driver` module is `pub(crate)`; the only public surface is the facade at the end
-of `src/lib.rs` (14 `pub use` lines, 41 exported items). The CLI calls only entries registered
+of `src/lib.rs` (16 `pub use` lines, 48 exported items). The CLI calls only entries registered
 in the facade, such as `vxapo_driver::enumerate_devices`, `vxapo_driver::install_endpoint`
 and `vxapo_driver::RegKey`; a new internal API is registered in driver's `lib.rs` first. The
 full facade list:
@@ -77,9 +71,11 @@ full facade list:
 | Stale records (`install/device/stale`) | `MigrationReport`, `StaleInstall`, `cleanup_orphan`, `fix_config_acl`, `list_stale_installs`, `snapshot_dir` |
 | Config path (`object/apo/config`) | `device_config_path` |
 | Effect parameter table (`pipeline/dsp/specs`) | `EffectParamSpec`, `EffectSpec`, `effect_param_specs` |
-| Install transaction (`install/selector/operation`) | `InstallConfig`, `install_endpoint`, `migrate_install`, `uninstall_endpoint`, `write_install_config` |
+| Install transaction and snapshot restore (`install/selector/operation`) | `InstallConfig`, `RestoreReport`, `install_endpoint`, `migrate_install`, `restore_snapshot_baseline`, `uninstall_endpoint`, `write_install_config` |
 | COM registration (`object/dll_exports`, `object/vx_reg_props`) | `register_apo_with_path`, `CLSID_VXAPO_POST_MIX`, `CLSID_VXAPO_PRE_MIX` |
 | GUID and registry (`sys/com/prelude`, `sys/registry`) | `guid_to_string`, `RegKey`, `RegValue` |
+| Registry paths and value names (`sys/reg_paths`) | `VXAPO_REG_ROOT`, `DEVICE_TEST_PIPE_VALUE`, `clsid_inproc_server_path`, `audio_engine_apo_path` |
+| Snapshot GUID parsing (`utils/guid`) | `parse_snapshot_guid` |
 | Error type (`utils/vx_error`) | `VxApoError` |
 
 The sections below list the facade entries and signatures the CLI uses:
@@ -281,11 +277,12 @@ config.toml)
      before uninstall) — showing "did uninstall restore the original state / what was cleaned";
      **the snapshot is only replaced on the next reinstall** (re-snapshot before a new install,
      `snapshot_device(replace=true)`)
-5. **Rollback**: `snapshot restore` returns to the baseline state (**registry only**). The driver
-   transaction already guarantees automatic rollback on failure (registry level); the CLI snapshot
-   adds **explicit restoration** (the user can restore manually). It clears the VxAPO slots via
-   `uninstall_endpoint` and keeps the baseline file for `snapshot diff` (a subsequent `install`
-   returns to the installed state).
+5. **Snapshot baseline restore (`snapshot restore`)**: the CLI requires admin (`require_admin()`), then reads the baseline file `%ProgramData%\VxAPO\snapshots\{guid}.json`; no baseline → rejected ("no baseline to restore"). Slot text is parsed by `parse_snapshot_guid` (braced or unbraced GUIDs; `(NoKey)` / `(NoValue)` keep sentinel semantics) and passed as `[SlotValue; 5]` to the driver's `restore_snapshot_baseline(guid, &slots)`, which returns `RestoreReport`.
+   - The driver first uninstalls VxAPO through `uninstall_endpoint` (clear VxAPO CLSIDs, restore the Microsoft SysFx template, delete the Child APOs info area, delete `ProcessingModes` and legacy config values), then inside a `Transaction` writes back only the 5 FxProperties slot occupancies: non-VxAPO third-party GUIDs from the baseline go into slots that are currently empty; a slot already equal to the target counts as satisfied; a slot occupied by another APO, or whose baseline records VxAPO's own CLSID, is kept and listed in `skipped_slots`;
+     an empty baseline slot that is still empty goes to `empty_slots`; slots actually written go to `restored_slots`; warnings go to `warnings`. A failed write rolls the transaction back to the post-uninstall state and returns `Err` (VxAPO is not reinstalled).
+   - The Child APOs info area is not rebuilt; `ProcessingModes` and config switches keep their post-uninstall state; only the 5 slot occupancies are restored.
+   - The baseline file is kept for `snapshot diff`; returning to the installed state is done by `install`.
+   - Text output (Chinese/English per `--lang`) prints, in order: the success line, `restored slots (N)`, `empty slots (N)`, optional `skipped slots (N)` and `warnings (N)`, and a final line noting that only 5 slots were restored, the baseline is kept, and `install` is needed to return to the installed state.
 6. **Keep the existing `[x]` registry dump + diagnostics**: regdump/reg helpers are kept (debug value)
 
 ### Phase D: P1 extensions (reserved, does not change the P0-7 main chain)
@@ -391,9 +388,11 @@ main
 | `{"event":"phase","name":"admin\|resolve\|snapshot\|register\|config\|verify"}` | name | pre-verify phase marker (emitted by the install orchestration) |
 | `{"event":"install_write","mode":"SfxMfx"}` | mode | registry written (`write_install_config`, overwrite install; mode is uppercased) |
 | `{"event":"service","action":"stopping\|stopped\|starting\|running"}` | action | whole-service restart phase (dependency-aware, polls STOPPED/RUNNING) |
-| `{"event":"test","pipe":"VxAPODeviceTest_{pid}_{nanos}","mode":"..."}` | pipe | pipe created + `DeviceTestPipeName` written, triggering starts |
+| `{"event":"test","pipe":"VxAPODeviceTest_<pid>_<nanos>","mode":"..."}` | pipe | random pipe name (`VxAPODeviceTest_{pid}_{nanos}`, `nanos` from the system clock in nanoseconds) created + `HKLM\SOFTWARE\VxAPO\DeviceTestPipeName` written, triggering starts |
 | `{"event":"test","mode":"..."}` | mode | verification entered (user-facing events carry no scoring fields; scoring is CLI-internal for retry/complete only) |
 | `{"event":"retry","from":"...","to":"...","reason":"..."}` | from/to | not full score → overwrite the next mode and retry |
+| `{"event":"phase","name":"admin"}` | name | pre-verify phase (`admin` / `resolve` / `snapshot` / `register` / `config` / `verify`; emitted only when `--progress-file` is given) |
+| `{"event":"trace","step":"..."}` | step etc. | diagnostic debug events (progress file and stdout; the App ignores unknown types) |
 | `{"event":"complete","success":true,"mode":"...","score":33,"attempts":1}` | success | success, exit code 0 |
 | `{"event":"complete","success":false,"best_mode":"...","best_score":30,"attempts":3}` | best_* | all failed, keep the best-scoring configuration, exit code 1 |
 
@@ -403,34 +402,45 @@ main
 
 ```text
 install_verify(dev, config, timeout, progress_file)
+ install_verify(dev, config, timeout, progress_file, json)
+ ├─ timeout_secs = max(--timeout, 1); deadline = now + timeout_secs (overflow -> no overall budget cap)
+ ├─ watchdog = Watchdog::start(watchdog_secs(timeout_secs))
+ │    watchdog_secs = max(20s, timeout_secs + 30s), capped at 24h; on expiry std::process::abort()
+ ├─ saved_slots = capture_pre_install_slots(guid)   # original 5 slot values before install (value types kept)
  ├─ mode order = [preferred] + [sfx_efx, sfx_mfx, lfx_gfx] minus preferred (EAPO fallback order)
- ├─ per mode:
+ ├─ per mode (stops once the deadline has passed):
  │    ├─ write_install_config (pure registry write, transaction-protected)
  │    ├─ stop_audio_service_with_dependents(3) -> start_audio_service_with_dependents(5)
- │    ├─ create named pipe VxAPODeviceTest (DACL: SYSTEM + Administrators + Everyone)
- │    │   + write HKLM\SOFTWARE\VxAPO\DeviceTestPipeName
+ │    │    (about 300 ms settle before pipe verification)
+ │    ├─ clear a leftover DeviceTestPipeName -> create random named pipe VxAPODeviceTest_<pid>_<nanos>
+ │    │    (8 server instances; DACL = SYSTEM + Administrators + Everyone (WD); message mode;
+ │    │     PIPE_REJECT_REMOTE_CLIENTS rejects remote clients, local only)
+ │    │   + write HKLM\SOFTWARE\VxAPO\DeviceTestPipeName -> emit test{pipe}
  │    ├─ trigger_apo_load: IMMDevice->IAudioClient->GetMixFormat->Initialize(shared, 100ms)
  │    │   (Initialize only, no stream start, aligned with EAPO; E_PENDING/DEVICE_INVALIDATED
- │    │   retried 5x500ms; no trigger-level timeout — slow devices are not cut off; the 20s
- │    │   global watchdog is the backstop)
- │    ├─ pipe collection <=2s (fixed 200ms x 10 iterations): the driver DLL's Initialize reports
- │    │   stage JSON back through the pipe
+ │    │   retried 5x500ms; no trigger-level timeout, slow devices are not cut off; the trigger
+ │    │   runs on a thread and messages are filtered by device GUID)
+ │    ├─ pipe collection <=2s (bounded by deadline; ends early once all expected stages arrive):
+ │    │   accepts only messages whose deviceGuid matches the current endpoint (case-insensitive),
+ │    │   ignores other endpoints or an empty deviceGuid; the driver DLL's Initialize reports
+ │    │   stage JSON
  │    ├─ scoring: premix_init 20 / postmix_init 10 / child_premix 2 / child_postmix 1
  │    │   full score render=33, capture=22; child criterion = registry expectation exists AND a
  │    │   child_apo message arrived (an empty expectation also passes — a clean install with no
  │    │   original APO still reaches full score)
  │    └─ cleanup: delete DeviceTestPipeName + close the pipe (always, in finally)
- ├─ score == max -> complete success:true, exit 0
+ ├─ score == max -> complete success:true (with mode/score), exit 0; with --json a CliOk line is printed too
  │    (no extra endpoint restart — the service restart already rebuilt the endpoint graph,
  │    avoiding a second audio interruption during install)
- └─ all failed -> uninstall_endpoint rolls the registry back + start_audio_service_with_dependents
-      ensures the service runs -> complete success:false, exit 1
+ └─ all modes failed or any mid-way error -> fail_verify:
+      if attempts > 0 && wrote_any -> rollback_install: uninstall_endpoint removes VxAPO, then
+      original pre-install values from saved_slots are written back only into slots that are
+      still empty (a third-party APO that took a slot during install is not overwritten; value
+      type preserved; unrecoverable items are returned as warnings)
+      -> start_audio_service_with_dependents + ensure_audio_service_running
+      -> complete success:false (with best_mode/best_score/attempts) -> exit 1 (error text on stderr, or CliError with --json)
 ```
-
-**Timeouts**: global watchdog 20s (any hang is force-terminated); phase budgets: service stop 3s,
-start 5s, pipe collection 2s, trigger retries limited to E_PENDING/DEVICE_INVALIDATED 5x500ms (no
-outer timeout, so slow devices are not killed prematurely). `--timeout` defaults to 180s (the
-overall install budget).
+**Timeouts**: the global watchdog is `max(20s, --timeout + 30s)` capped at 24h; `--timeout` has a 1s floor. Phase budgets: service stop 3s, start 5s, pipe collection <=2s, trigger retries only on E_PENDING/DEVICE_INVALIDATED 5x500ms (no trigger-level timeout).
 
 ### 5.2 Verification flows (after `install` → `config set` + `config show` + `status`)
 
