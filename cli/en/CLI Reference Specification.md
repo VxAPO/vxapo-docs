@@ -311,7 +311,7 @@ friendly names and would only display as `{d04e05a6...}`).
 | **VxAPO** | PreMix | `{41C34613-D391-459D-A039-72B2B15A1A1D}` | vx_reg_props.rs (v7.5 official GUID) |
 | **VxAPO** | PostMix | `{B4A97313-ABC0-45ED-9C33-428B20D39428}` | vx_reg_props.rs (v7.5 official GUID) |
 
-> **Implementation**: `knowledge.rs` keeps `KNOWN_APO_CLSIDS` (CLSID → "Equalizer APO PreMix" /
+> **Implementation**: `knowledge/clsid.rs` keeps `KNOWN_APO_CLSIDS` (CLSID → "Equalizer APO PreMix" /
 > "Equalizer APO PostMix" / "VxAPO PreMix" / "VxAPO PostMix"); `slot_friendly`/slot annotation
 > consults this table first (the VxAPO keys are generated from the driver constants, so the
 > literals cannot drift).

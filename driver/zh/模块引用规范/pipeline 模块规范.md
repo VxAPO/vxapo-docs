@@ -378,7 +378,7 @@ impl Chain {
     /// - `samples[ch].len()` >= `frame_count` 对所有通道
     /// - `frame_count` <= `LockForProcess` 时确定的 `max_frame_count`
     ///
-    /// 违反上述条件返回 `Err`（防御性检查），调用方按 `ErrorPolicy` 处理。
+    /// 违反上述条件返回 `Err`（防御性检查）。
     pub fn process(&mut self, samples: &mut [Vec<f32>], frame_count: usize) -> Result<()>;
 
     /// 重置所有 Filter 状态。
@@ -450,7 +450,7 @@ impl ProcessStatistics {
 
 ---
 
-#### `apply_error_policy` 函数
+#### 错误恢复（已移除）
 
 ```rust
 /// 统一错误恢复：链处理失败时按策略恢复输出。

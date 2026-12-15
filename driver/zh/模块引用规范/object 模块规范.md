@@ -55,7 +55,7 @@ object/
 - `crate::object::child::ChildApo`
 - `crate::object::vx_reg_props::{CLSID_VXAPO_PRE_MIX, CLSID_VXAPO_POST_MIX, props_for_clsid}`
 - `crate::object::ref_count`
-- `crate::pipeline::process::{process_audio, process_chain_interleaved, apply_error_policy, ProcessParams, ProcessStatistics, ErrorPolicy}`
+- `crate::pipeline::process::{process_audio, process_chain_interleaved, ProcessParams, ProcessStatistics}`
 - `crate::pipeline::chain::Chain`
 - `crate::pipeline::context::PipelineContext`
 - `crate::pipeline::format::{extract_format, is_float_format, AudioFormat}`

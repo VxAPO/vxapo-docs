@@ -269,7 +269,7 @@ EAPO/VxAPO 占用的 CLSID（当前 `SYSTEM_APO_CLSIDS` 无友好名，槽位显
 | **VxAPO** | PreMix | `{41C34613-D391-459D-A039-72B2B15A1A1D}` | vx_reg_props.rs（v7.5 正式 GUID） |
 | **VxAPO** | PostMix | `{B4A97313-ABC0-45ED-9C33-428B20D39428}` | vx_reg_props.rs（v7.5 正式 GUID） |
 
-> **实现**：`knowledge.rs` 增加 `KNOWN_APO_CLSIDS: HashMap<&str, &str>`（CLSID → "Equalizer APO PreMix" /
+> **实现**：`knowledge/clsid.rs` 增加 `KNOWN_APO_CLSIDS: HashMap<&str, &str>`（CLSID → "Equalizer APO PreMix" /
 > "Equalizer APO PostMix" / "VxAPO PreMix" / "VxAPO PostMix"），`friendly_name`/槽位标注优先查此表。
 
 ### 4.5.2 Premix / PostMix 具体用法（二次明确）

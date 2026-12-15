@@ -124,7 +124,7 @@ impl std::fmt::Display for ConfigError { ... }
 impl std::error::Error for ConfigError {}
 ```
 
-> `ConditionFalse` 不作为错误返回——条件不满足时跳过行即可，不影响解析流程。
+> `ConditionFalse` 为历史变体，仅作参考保留；不作为错误返回——条件不满足时跳过行即可，不影响解析流程。
 
 ---
 

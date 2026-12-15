@@ -130,7 +130,7 @@ impl From<ConfigError> for crate::utils::vx_error::VxApoError { /* -> VxApoError
 ```
 
 > Variant names and Display strings are the external error-message contract; changing them
-> requires synchronizing the CLI/App texts. `ConditionFalse` is not returned as an error —
+> requires synchronizing the CLI/App texts. `ConditionFalse` is a legacy variant kept for historical reference; it is not returned as an error —
 > when a condition is not met the line is simply skipped, without affecting parsing.
 
 ## 6.2 `config/parser.rs`
