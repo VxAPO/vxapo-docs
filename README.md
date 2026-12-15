@@ -24,7 +24,7 @@ VxAPO 的项目文档仓库，按主题维护 App / CLI / Driver 三层的引用
 npm run check
 ```
 
-退出码 1 表示存在未标注失效引用、悬空互链或 README 结构问题。
+退出码 1 表示存在未标注失效引用、悬空互链或 README 结构问题。`npm run check:readmes:ste` 另外运行本地 STE 检查（环境变量 STE_LINT 指向 ste-lint.py），脚本缺失时退出码 2。
 
 ## 分层对齐
 
@@ -76,7 +76,7 @@ the corresponding repositories.
 npm run check
 ```
 
-Exit code 1 means unresolved references, dangling links or README structure issues remain.
+Exit code 1 means unresolved references, dangling links or README structure issues remain. `npm run check:readmes:ste` additionally runs the local STE linter (the STE_LINT environment variable points to ste-lint.py); a missing script exits with code 2.
 
 ## Layer alignment
 
