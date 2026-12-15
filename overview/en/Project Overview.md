@@ -47,8 +47,8 @@ vxapo_driver.dll (APO)
 - Driver: TOML config model, hybrid PEQ, DSP numerical safety, install/uninstall, hot reload;
   effects are peq/preamp/aural/reverb/compressor/wide/loudness, plus stale-GUID detection,
   migration and cleanup (device instance ID as the stable identity).
-- CLI: `list/status`, `install` (with `--verify`), `uninstall`, `config`, `snapshot`,
-  `stale list/migrate/cleanup/fix-acl`.
+- CLI: `list/status`, `install` (with `--verify`), `uninstall`, `register`, `effects schema`,
+  `config` (`show` / `set` / `convert`), `snapshot`, `stale list/migrate/cleanup/fix-acl`.
 - App: device list, config read/write, auto-save, install/uninstall, import/export, i18n, and a
   stale-GUID banner (migrate/cleanup + ACL self-repair).
 - Production build: `panic = "abort"`, `codegen-units = 1`.
