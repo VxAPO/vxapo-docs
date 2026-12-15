@@ -39,7 +39,8 @@ vxapo-app/
 │                           # scripts: dev / build / electron:dev / electron:build / icon:fix
 ├── index.html / vite.config.ts / tsconfig*.json
 ├── electron/               # Electron 主进程（唯一后端）
-│   ├── main.mjs            # 24 个 IPC 命令 + 提权 CLI 封装（见第八章）
+│   ├── main.mjs            # 主进程入口：窗口创建、CLI 调用、生命周期
+│   ├── ipc.mjs             # 23 个 IPC 命令处理器（见第八章）
 │   ├── preload.cjs         # 暴露 window.vxapo 桥（invoke / listen）
 │   ├── launch.mjs          # 开发态启动器（标准用户启动 electron.exe）
 │   ├── elevation.mjs       # 提权子进程（runas）封装
@@ -62,9 +63,9 @@ vxapo-app/
 
 **现状结论**：
 
-- **Electron 主进程**（`electron/main.mjs`）经 `ipcMain.handle` 提供 24 个命令：config 读写
-  （含指纹短路读）、设备列表、安装/卸载（含失败回滚）、旧 GUID 残留列表/迁移/清理/ACL 修复、
-  导入导出、资源管理器定位、语言读写、窗口显示与窗口控制、首帧就绪通知 `app_ready` 与主题设置
+- **Electron 主进程**（`electron/main.mjs` + `electron/ipc.mjs`）经 `ipcMain.handle` 提供 23 个命令：
+  config 读写（含指纹短路读）、设备列表、安装/卸载（含失败回滚）、旧 GUID 残留列表/迁移/清理/ACL 修复、
+  导出、资源管理器定位、语言读写、窗口显示与窗口控制、首帧就绪通知 `app_ready` 与主题设置
   `set_theme`；唯一 IPC 通道是 preload 暴露的 `window.vxapo`（`invoke` / `listen`）。
 - 前端按 `components / hooks / lib / data / styles` 拆分；业务状态集中在 `App.tsx` 与 hooks，
   组件受控。
@@ -192,7 +193,7 @@ src/
 | `uninstall_device` / `rollback_install` | 提权运行 CLI 卸载 / 安装失败兜底回滚 |
 | `list_stale_installs` | 只读调用 `vxapo-cli stale list --json`，返回 `StaleInstall[]` |
 | `migrate_stale_install` / `cleanup_stale_install` / `repair_stale_acl` | 提权调用 CLI `stale migrate` / `cleanup` / `fix-acl`，迁移旧 GUID 残留、清理孤儿记录、修 config ACL |
-| `read_import_file` / `export_config` / `open_in_explorer` | 导入导出与资源管理器定位 |
+| `export_config` / `open_in_explorer` | 导出与资源管理器定位 |
 | `show_main_window` | 按系统明暗设置背景色后显示主窗口（消除白屏） |
 | `app_ready` | 首帧渲染完成后最大化并显示窗口 |
 | `set_theme` | 设置系统边框主题并落盘主题文件 |
@@ -466,7 +467,6 @@ export interface MigrationReport {
 | `migrate_stale_install` | from, to, configFrom?, snapshotFrom? | `String`（MigrationReport JSON） | 提权 `stale migrate --from --to --json` |
 | `cleanup_stale_install` | guid | `String` | 提权 `stale cleanup -d <guid> --json` |
 | `repair_stale_acl` | guid | `String` | 提权 `stale fix-acl -d <guid> --json` |
-| `read_import_file` | path | `String` | 拖拽导入文件内容 |
 | `read_lang` / `write_lang` | — / lang | `String` / `()` | 读写界面语言 `lang.txt`（与安装器共用） |
 | `export_config` / `open_in_explorer` | guid/path | `()` | 导出并在资源管理器选中 |
 | `show_main_window` | — | `()` | 按系统明暗设置背景色后显示并最大化主窗口 |
