@@ -3,8 +3,8 @@
 This document defines **code formatting** for the VxAPO repositories. There is one rule:
 **formatting is not a human decision.**
 
-It records the outcome of `vxapo-format-policy-plan.md`; that plan file may be deleted at
-any time, so this document is the long-term reference.
+This document fixes the outcome of the format policy and is the long-term reference; the
+original plan file is archived in a local archive directory outside the repository.
 
 ---
 
