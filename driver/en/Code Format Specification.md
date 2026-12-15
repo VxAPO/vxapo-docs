@@ -180,13 +180,13 @@ The three Rust repositories pin the same version; update their `rust-toolchain.t
 ## 8. Quality baseline
 
 > Numbers evolve with the code; they **must not regress** across a change. Current values
-> (2026-11-13 re-checked):
+> (2026-12-15 re-checked):
 
-| Repository | `cargo test` | clippy |
+| Repository | Tests | Static checks |
 |---|---|---|
-| `vxapo-driver` | 492 passed / 0 failed / 1 ignored (release 482) | **exit 0** (the 222 → 0 cleanup must not regress) |
-| `vxapo-cli` | 22 passed / 0 failed | exit 101 (**pre-existing**, not caused by formatting) |
-| `vxapo-app` | passes (0 tests) | exit 101 (**pre-existing**, not caused by formatting) |
+| `vxapo-driver` | `cargo test`: 492 passed / 0 failed / 1 ignored (release 482) | `cargo clippy --all-targets -- -D warnings` exit 0 (the 222 → 0 cleanup must not regress) |
+| `vxapo-cli` | `cargo test --workspace`: 22 passed (cli) + 15 passed (protocol) / 0 failed | `cargo clippy --all-targets -- -D warnings` exit 0; `cargo fmt -p vxapo-cli -p vxapo-protocol -- --check` exit 0 |
+| `vxapo-app` | `npm test`: 339 passed (36 files); `npx tsc --noEmit` exit 0 | No clippy (no Rust code); `node scripts/check-comments.mjs .` exit 0 |
 
 > **The driver figures were once 491 / release 483.** They fell to 481 / 471 after the
 > unused `utils/align.rs` module was deleted (taking its 12 self-contained tests with it) —
@@ -194,9 +194,7 @@ The three Rust repositories pin the same version; update their `rust-toolchain.t
 > `cfg(test)` dead items nor that of 12 obsolete functions changed the test count again
 > (proof that those items were not used by any test).
 
-The `vxapo-cli` and `vxapo-app` clippy failures predate the format change: verified by
-stashing back to the pre-fmt state, where the error sets are **identical**. Cleaning them
-up is a separate task and must not be mixed into formatting.
+The `vxapo-app` test count is the number of passing `npm test` (vitest) cases and grows with added tests.
 
 The driver `1 ignored` is the real-machine test
 `install::audiodg::tests::active_dependents_enumerates_active_dependents`, which needs
