@@ -306,8 +306,8 @@ main
      │      config.use_original_apo_premix  = !args.no_child # 默认 true：保留前任 PreMix 为子 APO
      │      config.use_original_apo_postmix = !args.no_child # 默认 true：保留前任 PostMix 为子 APO
      ├─ 4. snapshot_device(guid, replace=true)               # Phase C：**安装前建立/替换基线（只注册表）**
-     │        #   5 槽位 + childPreMix/childPostMix/childApoKeyExists（key=value 文本）
-     │        #   持久化 %ProgramData%\VxAPO\snapshots\{guid}.json
+     │        #   5 槽位 + child_premix/child_postmix/child_apo_key_exists（JSON 对象）
+     │        #   持久化 %ProgramData%\VxAPO\snapshots\{guid}.json（已存在不覆盖）
      │        #   （config 比对不属 CLI 快照——driver 目录监控 + spec 序列对齐，见 Phase C 注）
      ├─ 5. auto_register_driver()                            # 每次安装刷新全局 APO 注册（幂等，补全 AudioEngine 键）
      ├─ 6. install_endpoint(&guid, &name, &conn, &config, true)  # driver：Note 47 七步 + v8.5 全量/非全量判定 + verify=true 管线自检
