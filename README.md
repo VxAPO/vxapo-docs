@@ -18,13 +18,13 @@ VxAPO 的项目文档仓库，按主题维护 App / CLI / Driver 三层的引用
 
 ## 检查脚本
 
-`scripts/check-docs-refs.mjs` 校验文档引用与源码仓一致：
+`scripts/check-docs-refs.mjs` 校验文档引用与源码仓一致，`scripts/check-readmes.mjs` 检查三个 README 的结构；`npm run check` 依次运行两者：
 
 ```bash
-node scripts/check-docs-refs.mjs --full
+npm run check
 ```
 
-退出码 1 表示存在未标注失效引用或悬空互链。
+退出码 1 表示存在未标注失效引用、悬空互链或 README 结构问题。
 
 ## 分层对齐
 
@@ -70,13 +70,13 @@ the corresponding repositories.
 
 ## Check script
 
-`scripts/check-docs-refs.mjs` checks that document references match the source repositories:
+`scripts/check-docs-refs.mjs` checks that document references match the source repositories, and `scripts/check-readmes.mjs` checks the structure of the three READMEs. `npm run check` runs both in order:
 
 ```bash
-node scripts/check-docs-refs.mjs --full
+npm run check
 ```
 
-Exit code 1 means unresolved references or dangling links remain.
+Exit code 1 means unresolved references, dangling links or README structure issues remain.
 
 ## Layer alignment
 
