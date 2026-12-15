@@ -51,8 +51,26 @@ vxapo-cli/
 
 ## 二、driver 可复用 API（源码实读确认）
 
-`vxapo-driver` `lib.rs` 全模块 pub（config/install/object/pipeline/sys/telemetry/utils），
-CLI 依赖后可直接调用：
+`vxapo-driver` 的模块全部是 `pub(crate)`，对外只经 `src/lib.rs` 末尾的 facade（14 条 `pub use`，
+41 个对外条目）暴露。CLI 只能调用 facade 登记过的条目，例如 `vxapo_driver::enumerate_devices`、
+`vxapo_driver::install_endpoint`、`vxapo_driver::RegKey`；需要新的内部 API 时先在 driver 的
+`lib.rs` 登记。facade 全量清单：
+
+| 分组 | 条目 |
+|---|---|
+| 音频服务与 audiodg（`install/audiodg`） | `ensure_audio_service_running`、`restart_audio_service_wait`、`start_audio_service_with_dependents`、`stop_audio_service`、`stop_audio_service_with_dependents`、`wait_for_audiodg_exit` |
+| 端点与格式（`install/device/endpoint`、`format`） | `EndpointInfo`、`EndpointState`、`Flow`、`AudioFormat` |
+| 设备枚举（`install/device/info`） | `DeviceInfo`、`detect_mode_for_guid`、`enumerate_devices`、`find_endpoint_path` |
+| 槽位（`install/device/slots`） | `ChildApoKind`、`InstallMode`、`SlotValue`、`child_apo_key_exists`、`read_child_apo_guid` |
+| 残留记录（`install/device/stale`） | `MigrationReport`、`StaleInstall`、`cleanup_orphan`、`fix_config_acl`、`list_stale_installs`、`snapshot_dir` |
+| 配置路径（`object/apo/config`） | `device_config_path` |
+| 效果器参数表（`pipeline/dsp/specs`） | `EffectParamSpec`、`EffectSpec`、`effect_param_specs` |
+| 安装事务（`install/selector/operation`） | `InstallConfig`、`install_endpoint`、`migrate_install`、`uninstall_endpoint`、`write_install_config` |
+| COM 注册（`object/dll_exports`、`object/vx_reg_props`） | `register_apo_with_path`、`CLSID_VXAPO_POST_MIX`、`CLSID_VXAPO_PRE_MIX` |
+| GUID 与注册表（`sys/com/prelude`、`sys/registry`） | `guid_to_string`、`RegKey`、`RegValue` |
+| 错误类型（`utils/vx_error`） | `VxApoError` |
+
+以下各节按分组列出 CLI 实际调用的入口与签名：
 
 ### 2.1 安装/卸载（install/selector/operation.rs）
 
@@ -98,33 +116,32 @@ pub struct DeviceInfo {
 
 pub fn enumerate_devices() -> Result<Vec<DeviceInfo>>;   // 设备枚举唯一入口
 
-// 槽位 + 安装信息区（install/device/slots.rs）
-pub const CHILD_APO_PATH_ROOT: &str = r"HKLM\SOFTWARE\VxAPO\Child APOs";
+// 槽位 + 安装信息区（install/device/slots.rs，仅 facade 登记项可调用）
 pub enum ChildApoKind { PreMix, PostMix }
 pub fn child_apo_key_exists(device_guid: &str) -> bool;                    // 全量/非全量判定依据
-pub fn read_child_apo_guid(device_guid: &str, kind: ChildApoKind) -> Option<windows::core::GUID>;
-pub fn read_all_slots(endpoint_key: &RegKey) -> [SlotValue; 5];
-pub fn get_original_pre_mix(slots: &[SlotValue; 5], mode: InstallMode) -> String;
-pub fn get_original_post_mix(slots: &[SlotValue; 5], mode: InstallMode) -> String;
+pub fn read_child_apo_guid(device_guid: &str, kind: ChildApoKind) -> Option<GUID>;
 ```
+
+> `read_all_slots` / `get_original_pre_mix` / `get_original_post_mix` 在 driver 内部存在，
+> **不经 facade 导出**；CLI 不能直接调用它们，槽位值随 `DeviceInfo.slots` 返回。
 
 ### 2.3 audiodg（install/audiodg.rs）
 
 ```rust
-pub fn ensure_can_load() -> Result<()>;   // DisableProtectedAudioDG 检查
 pub fn stop_audio_service_with_dependents(stop_timeout_secs: u32) -> Result<()>;
 // 先停 AudioSrv 活动依赖服务（如 AudioEndpointBuilder）再停 AudioSrv，轮询 STOPPED
 pub fn start_audio_service_with_dependents(start_timeout_secs: u32) -> Result<()>;
 // 启动 AudioSrv 并轮询 RUNNING（5s 无进展重试一次），再启动依赖服务
 pub fn restart_audio_service_wait(stop_timeout_secs: u32, start_timeout_secs: u32) -> Result<()>;
 // 依赖服务感知整服重启（uninstall 收尾 / 普通 install 收尾复用）
+pub fn ensure_audio_service_running() -> Result<()>;   // 幂等
+pub fn wait_for_audiodg_exit(timeout_ms: u32) -> bool; // 事件驱动 audiodg 退出等待
 ```
 
-### 2.4 config 层（config/parser.rs —— 仅供读回验证，不修改）
+### 2.4 config 层（config/parser.rs）
 
-```rust
-pub struct ConfigParser;   // parse_file / parse_string（spec + filter 链）
-```
+driver 的 `ConfigParser`（`parse_file_with_spec` / `parse_string`）**不经 facade 导出**。CLI 侧读回验证
+因此只到文件级：文件已写入且可读回；DSP 语义校验由 driver 在解析配置时执行。
 
 ---
 
@@ -316,9 +333,9 @@ main
 
 | 事件 | 字段 | 语义 |
 |------|------|------|
-| `{"event":"install_write","mode":"SFX_MFX"}` | mode | 已写入注册表（`write_install_config`，覆盖安装；mode 输出为大写） |
+| `{"event":"install_write","mode":"SfxMfx"}` | mode | 已写入注册表（`write_install_config`，覆盖安装；mode 输出为大写） |
 | `{"event":"service","action":"stopping\|stopped\|starting\|running"}` | action | 整服重启阶段（依赖服务感知，poll STOPPED/RUNNING） |
-| `{"event":"test","pipe":"VxAPODeviceTest","mode":"..."}` | pipe | 管道已建 + `DeviceTestPipeName` 已写，开始触发 |
+| `{"event":"test","pipe":"VxAPODeviceTest_{pid}_{nanos}","mode":"..."}` | pipe | 管道已建 + `DeviceTestPipeName` 已写，开始触发 |
 | `{"event":"test","mode":"..."}` | mode | 进入验证阶段（用户端不含计分字段；计分仅 CLI 内部用于重试与 complete） |
 | `{"event":"retry","from":"...","to":"...","reason":"..."}` | from/to | 未满分 → 覆写下一模式重试 |
 | `{"event":"complete","success":true,"mode":"...","score":33,"attempts":1}` | success | 成功，退出码 0 |

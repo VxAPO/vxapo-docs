@@ -62,8 +62,27 @@ vxapo-cli/
 
 ## 2. Reusable driver APIs (confirmed by source read)
 
-`vxapo-driver`'s `lib.rs` exposes a small facade (all modules are `pub(crate)`); the CLI can
-only call what the facade exports:
+Every `vxapo-driver` module is `pub(crate)`; the only public surface is the facade at the end
+of `src/lib.rs` (14 `pub use` lines, 41 exported items). The CLI calls only entries registered
+in the facade, such as `vxapo_driver::enumerate_devices`, `vxapo_driver::install_endpoint`
+and `vxapo_driver::RegKey`; a new internal API is registered in driver's `lib.rs` first. The
+full facade list:
+
+| Group | Items |
+|---|---|
+| Audio service and audiodg (`install/audiodg`) | `ensure_audio_service_running`, `restart_audio_service_wait`, `start_audio_service_with_dependents`, `stop_audio_service`, `stop_audio_service_with_dependents`, `wait_for_audiodg_exit` |
+| Endpoints and formats (`install/device/endpoint`, `format`) | `EndpointInfo`, `EndpointState`, `Flow`, `AudioFormat` |
+| Device enumeration (`install/device/info`) | `DeviceInfo`, `detect_mode_for_guid`, `enumerate_devices`, `find_endpoint_path` |
+| Slots (`install/device/slots`) | `ChildApoKind`, `InstallMode`, `SlotValue`, `child_apo_key_exists`, `read_child_apo_guid` |
+| Stale records (`install/device/stale`) | `MigrationReport`, `StaleInstall`, `cleanup_orphan`, `fix_config_acl`, `list_stale_installs`, `snapshot_dir` |
+| Config path (`object/apo/config`) | `device_config_path` |
+| Effect parameter table (`pipeline/dsp/specs`) | `EffectParamSpec`, `EffectSpec`, `effect_param_specs` |
+| Install transaction (`install/selector/operation`) | `InstallConfig`, `install_endpoint`, `migrate_install`, `uninstall_endpoint`, `write_install_config` |
+| COM registration (`object/dll_exports`, `object/vx_reg_props`) | `register_apo_with_path`, `CLSID_VXAPO_POST_MIX`, `CLSID_VXAPO_PRE_MIX` |
+| GUID and registry (`sys/com/prelude`, `sys/registry`) | `guid_to_string`, `RegKey`, `RegValue` |
+| Error type (`utils/vx_error`) | `VxApoError` |
+
+The sections below list the facade entries and signatures the CLI uses:
 
 ### 2.1 Install/uninstall (install/selector/operation.rs)
 
@@ -371,9 +390,9 @@ main
 | Event | Fields | Meaning |
 |-------|--------|---------|
 | `{"event":"phase","name":"admin\|resolve\|snapshot\|register\|config\|verify"}` | name | pre-verify phase marker (emitted by the install orchestration) |
-| `{"event":"install_write","mode":"SFX_MFX"}` | mode | registry written (`write_install_config`, overwrite install; mode is uppercased) |
+| `{"event":"install_write","mode":"SfxMfx"}` | mode | registry written (`write_install_config`, overwrite install; mode is uppercased) |
 | `{"event":"service","action":"stopping\|stopped\|starting\|running"}` | action | whole-service restart phase (dependency-aware, polls STOPPED/RUNNING) |
-| `{"event":"test","pipe":"VxAPODeviceTest","mode":"..."}` | pipe | pipe created + `DeviceTestPipeName` written, triggering starts |
+| `{"event":"test","pipe":"VxAPODeviceTest_{pid}_{nanos}","mode":"..."}` | pipe | pipe created + `DeviceTestPipeName` written, triggering starts |
 | `{"event":"test","mode":"..."}` | mode | verification entered (user-facing events carry no scoring fields; scoring is CLI-internal for retry/complete only) |
 | `{"event":"retry","from":"...","to":"...","reason":"..."}` | from/to | not full score → overwrite the next mode and retry |
 | `{"event":"complete","success":true,"mode":"...","score":33,"attempts":1}` | success | success, exit code 0 |
