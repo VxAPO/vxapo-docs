@@ -274,9 +274,9 @@ impl StateCell {
 }
 ```
 
-> **Code-verified API note**: the zh sibling additionally lists `is_locked()`,
-> `release()`, `initialize()`, `lock()`, `unlock()` convenience methods — these do **not
-> exist** in the current code. Callers use `transition(from, to)` and `current()` directly.
+> **Historical API note**: the zh sibling additionally lists `is_locked()`,
+> `release()`, `initialize()`, `lock()`, `unlock()` convenience methods; the current code
+> removed them. Callers use `transition(from, to)` and `current()` directly.
 > The "release() resets to Created for DLL unload" behavior is covered by `Drop` +
 > `ref_count::decrement` instead.
 
@@ -301,8 +301,8 @@ impl<'a> LockGuard<'a> {
 impl Drop for LockGuard<'_> { /* rolls back to Initialized when still armed */ }
 ```
 
-> The zh sibling's `LockForProcessGuard` (defined in apo.rs) is the same concept by an
-> older name; the live type is `LockGuard` in `state.rs`, and `process.rs::lock_for_process`
+> **Historical note**: the zh sibling's `LockForProcessGuard` (defined in apo.rs) was the
+> older name for the same concept; the live type is `LockGuard` in `state.rs`, and `process.rs::lock_for_process`
 > creates it right after the state transition (`let _guard = LockGuard::new(&apo.state_cell);`).
 
 ### 7.1.6 Format-extraction helper

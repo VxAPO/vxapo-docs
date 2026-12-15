@@ -251,7 +251,7 @@ pub fn interleave_from_guarded(/* input, output, channels, valid_frames, total_f
 **References**:
 - `crate::pipeline::dsp::filter::Filter`
 
-**Exports to**: `object/apo.rs` (`ApoObjectInner.current_chain` / `transition_chain`).
+**Exports to**: `object/apo.rs` (`ApoObjectInner.current_chain`).
 
 **Public API**:
 
@@ -892,7 +892,7 @@ impl Filter for HighLowPassFilter { ... }
 
 **Exports to**: only `pipeline/dsp/` internally (constructed via `factory::create_from_model`).
 
-**Public API** (verified against code — the zh sibling's `set_gain` / `set_smoothing` do not exist; smoothing is internal and fixed):
+**Public API** (verified against code; smoothing is internal and fixed):
 
 ```rust
 pub struct PreampParams {

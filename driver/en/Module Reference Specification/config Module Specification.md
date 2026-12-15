@@ -235,67 +235,18 @@ do not participate (APP metadata changes do not trigger hot reload).
 > with zero colons → `SyntaxError` "missing colon" (whole-file failure); the
 > `produce_spec(cmd, "")` branch remained only as defense.
 
-### ParseContext (mutable state during parsing) — deprecated
+### Parse flow (current)
 
-> **Deprecated in v9.11**: the ParseContext / line-by-line dispatch / command-handler
-> details below describe the pre-v9.11 txt command system, which has been deleted; kept as
-> historical reference, not the current implementation.
+The current parser performs TOML parsing only: `toml::from_str::<FileModel>` →
+`FileModel::to_chain_model` (validation) → `factory::create_from_model` to build the Filter
+chain, with the `EffectConfig::spec()` series as the config fingerprint. A missing file is
+passthrough (empty chain); a syntax or model validation failure fails the whole file and
+callers degrade per scenario.
 
-```rust
-pub struct ParseContext<'a> {
-    pub filters: &'a mut Vec<Box<dyn Filter>>,
-    pub registry: &'a FilterRegistry,
-    pub dsp_ctx: &'a DspContext,
-    pub stage: ParseStage,
-    pub is_capture: bool,
-    pub current_file: PathBuf,   // v7.4: &'a Path -> owned PathBuf (Include sub-parses)
-    pub line_number: usize,
-    pub abort_file: bool,
-    pub cond_stack: CondStack,
-    pub variables: Variables,
-    pub include_depth: usize,
-    pub current_channels: Vec<String>,
-    pub all_channels: Vec<String>,
-}
+The old line-command parsing and command handlers are removed; see 6.4.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParseStage { None, PreMix, PostMix, Capture }
-```
+---
 
-### Parse flow (historical)
-
-```rust
-/// Splits `Command: value` (v7.11 strictness — single-colon check).
-/// Exactly one colon: Ok((command, value)); zero colons: Err (rejected — intentional
-/// difference vs EAPO's silent skip); more than one colon: Err ("extra colon").
-fn split_command_value(line: &str) -> Result<(&str, &str), ConfigError>;
-```
-
-The line-by-line dispatch loop handled condition commands first (`If`/`ElseIf`/`Else`/
-`EndIf`, always, to manage the stack), skipped non-condition commands while in a false
-branch, then dispatched `Device`/`Stage`/`Channel`/`Eval`/`Include`, the REW dynamic
-prefix `Filter N:` (`starts_with("filter ")`), and finally whitelist-checked DSP commands
-(`is_known_dsp_command` against `registry.factory_names()`); `VSTPlugin` was special-cased
-to a clear "not enabled (reserved)" error; `Unmatched` was narrowed to "known command with
-invalid arguments". An unbalanced condition stack at EOF → "unterminated If: block".
-
-### Command keyword whitelist (v7.12 — fix of the "unknown command" detection failure)
-
-**Root cause**: the v7.11 "Unmatched → SyntaxError" failed — `BogusCommand: x` had a colon
-and a non-empty value, fell into `try_create(x)`, and was absorbed by Convolution's lenient
-parsing (any non-empty string = IR path) → created successfully → Unmatched was never
-reached → "unknown command" never triggered.
-
-**Decision**: every valid DSP command keyword must be known to the parser — three-stage
-flow: `split_command_value` (colon-count strictness) → command name ∈ whitelist? (no →
-SyntaxError "unknown command", not registered) → static match / REW prefix / `try_create`
-(Unmatched narrowed to "invalid arguments for a known command").
-
-| Category | Command names | Hit path |
-|----------|---------------|----------|
-| Static commands | `Device`/`Stage`/`Channel`/`Eval`/`Include`/`Filter`/`GraphicEQ`/`Preamp`/`Copy`/`Delay` | static `match` (condition commands handled earlier in the stack stage) |
-| REW dynamic prefix | `Filter N:` (`Filter 1:`/`Filter 12:`) | guard branch `starts_with("filter ")` |
-| registry command names | `IIR`/`Biquad`/`Convolution`/`VSTPlugin`/`LoudnessCorrection` (=`registry.factory_names()`, pipeline 4.10) | `_` branch `is_known_dsp_command` |
 
 ## 6.3 `config/watcher.rs`
 
