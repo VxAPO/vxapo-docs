@@ -2,7 +2,7 @@
 
 > **目的**：定义 VxAPO App（`vxapo-app`）的规范边界、架构、模块结构、数据流与修改路线。
 > **定位**：App 是**面向终端用户**的界面层（overview「三层分离」），只做决策与写文件，
-> 不做实时音频处理；与 DLL 的唯一通信通道是文件系统（config.toml / 预设 TOML）。
+> 不做实时音频处理；与 DLL 的唯一通信通道是文件系统（config.toml）。
 > **依据**：源码实读 `D:\APO_Project\VxAPO\vxapo-app`（Vite 7 + React 19 + TS 5.8 +
 > framer-motion 13 + lucide-react + @radix-ui + @dnd-kit + Electron 44，2026-08-23）
 > + `CLI 引用规范.md` / `overview/项目概览.md` / driver `配置与DSP设计.md`。
@@ -18,7 +18,7 @@
 | 层面 | App 可做 | App 不做 |
 |------|----------|----------|
 | **决策/呈现** | 预设选择、语义/参数视图、效果器编辑、EQ 频响预览、设备切换、导入导出、框选批量操作 | 不解释 DSP 内部实现 |
-| **文件系统** | 写 `C:\ProgramData\VxAPO\{GUID}\config.toml`（经后端命令）；读写 `_global/presets/*.toml`；写回时**主动限幅** | 不写注册表（安装/卸载经 CLI/driver） |
+| **文件系统** | 写 `C:\ProgramData\VxAPO\{GUID}\config.toml`（经后端命令）；自定义预设存 localStorage（`vxapo.customPresets`）；写回时**主动限幅** | 不写注册表（安装/卸载经 CLI/driver） |
 | **driver/RT** | 依赖 CLI/driver 做设备枚举/安装/快照 | 不触碰 pipeline/RT，不做实时音频处理 |
 
 **核心原则（与项目方案一致）**：DLL 只认 config.toml；App 负责一切决策；配置**永不回写**——
@@ -39,9 +39,12 @@ vxapo-app/
 │                           # scripts: dev / build / electron:dev / electron:build / icon:fix
 ├── index.html / vite.config.ts / tsconfig*.json
 ├── electron/               # Electron 主进程（唯一后端）
-│   ├── main.mjs            # 23 个 IPC 命令 + 提权 CLI 封装（见第八章）
+│   ├── main.mjs            # 24 个 IPC 命令 + 提权 CLI 封装（见第八章）
 │   ├── preload.cjs         # 暴露 window.vxapo 桥（invoke / listen）
-│   └── launch-elevated.mjs / after-pack-rcedit.mjs / app.manifest.xml
+│   ├── launch.mjs          # 开发态启动器（标准用户启动 electron.exe）
+│   ├── elevation.mjs       # 提权子进程（runas）封装
+│   ├── atomicWrite.mjs     # 原子写（tmp + rename）
+│   └── windowTheme.mjs     # 窗口背景色与主题判定
 ├── resources/              # 随包二进制 vxapo-cli.exe / vxapo_driver.dll
 ├── icons/                  # icon.ico / icon.icns / 多尺寸 png
 └── src/
@@ -59,10 +62,10 @@ vxapo-app/
 
 **现状结论**：
 
-- **Electron 主进程**（`electron/main.mjs`）经 `ipcMain.handle` 提供 23 个命令：config 读写
+- **Electron 主进程**（`electron/main.mjs`）经 `ipcMain.handle` 提供 24 个命令：config 读写
   （含指纹短路读）、设备列表、安装/卸载（含失败回滚）、旧 GUID 残留列表/迁移/清理/ACL 修复、
-  进度读取、导入导出、资源管理器定位、语言读写、窗口显示与窗口控制；前端不 import 任何
-  `@tauri-apps/*`，唯一 IPC 通道是 preload 暴露的 `window.vxapo`（`invoke` / `listen`）。
+  导入导出、资源管理器定位、语言读写、窗口显示与窗口控制、首帧就绪通知 `app_ready` 与主题设置
+  `set_theme`；唯一 IPC 通道是 preload 暴露的 `window.vxapo`（`invoke` / `listen`）。
 - 前端按 `components / hooks / lib / data / styles` 拆分；业务状态集中在 `App.tsx` 与 hooks，
   组件受控。
 - 已实现：设备枚举、config 读写与自动保存（300ms 去抖）、外部热更新轮询
@@ -189,9 +192,10 @@ src/
 | `uninstall_device` / `rollback_install` | 提权运行 CLI 卸载 / 安装失败兜底回滚 |
 | `list_stale_installs` | 只读调用 `vxapo-cli stale list --json`，返回 `StaleInstall[]` |
 | `migrate_stale_install` / `cleanup_stale_install` / `repair_stale_acl` | 提权调用 CLI `stale migrate` / `cleanup` / `fix-acl`，迁移旧 GUID 残留、清理孤儿记录、修 config ACL |
-| `read_progress` | 读取提权 CLI 的进度文件 |
 | `read_import_file` / `export_config` / `open_in_explorer` | 导入导出与资源管理器定位 |
 | `show_main_window` | 按系统明暗设置背景色后显示主窗口（消除白屏） |
+| `app_ready` | 首帧渲染完成后最大化并显示窗口 |
+| `set_theme` | 设置系统边框主题并落盘主题文件 |
 | `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | 窗口控制（顶栏自绘按钮调用）；最大化状态变化经 `win-max-state` 事件推送到渲染进程 |
 
 ---
@@ -462,15 +466,16 @@ export interface MigrationReport {
 | `migrate_stale_install` | from, to, configFrom?, snapshotFrom? | `String`（MigrationReport JSON） | 提权 `stale migrate --from --to --json` |
 | `cleanup_stale_install` | guid | `String` | 提权 `stale cleanup -d <guid> --json` |
 | `repair_stale_acl` | guid | `String` | 提权 `stale fix-acl -d <guid> --json` |
-| `read_progress` | tag | `String` | 读取提权 CLI 进度文件 |
 | `read_import_file` | path | `String` | 拖拽导入文件内容 |
 | `read_lang` / `write_lang` | — / lang | `String` / `()` | 读写界面语言 `lang.txt`（与安装器共用） |
 | `export_config` / `open_in_explorer` | guid/path | `()` | 导出并在资源管理器选中 |
 | `show_main_window` | — | `()` | 按系统明暗设置背景色后显示并最大化主窗口 |
+| `app_ready` | — | `null` | 首帧渲染完成后最大化并显示窗口 |
+| `set_theme` | mode | `null` | 设置系统边框主题、窗口底色并落盘主题文件 |
 | `save_dialog` | {title, defaultPath, filters} | `String\|null` | `dialog.showSaveDialog`（用户取消返回 null） |
 | `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | — | `()` / `boolean` | 窗口控制；最大化状态变化经 `win-max-state` 事件推送 |
 
-导出/定位与保存对话框走 Electron 内置能力：`dialog.showSaveDialog`（`save_dialog`）、`shell.showItemInFolder`（`open_in_explorer`），不依赖任何 Tauri 插件。
+导出/定位与保存对话框走 Electron 内置能力：`dialog.showSaveDialog`（`save_dialog`）、`shell.showItemInFolder`（`open_in_explorer`）。
 
 ---
 

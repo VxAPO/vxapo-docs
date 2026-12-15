@@ -1,7 +1,7 @@
 # App Reference Specification
 
 > **Purpose**: Define the specification boundary, architecture, module structure, data flow, and evolution path for the VxAPO App (`vxapo-app`).
-> **Positioning**: The App is the end-user UI layer (see `overview/Project Overview.md` "three-layer separation"). It makes decisions and writes files only; it does not perform real-time audio processing. The only communication channel with the DLL is the file system (`config.toml` / preset TOML).
+> **Positioning**: The App is the end-user UI layer (see `overview/Project Overview.md` "three-layer separation"). It makes decisions and writes files only; it does not perform real-time audio processing. The only communication channel with the DLL is the file system (`config.toml`).
 > **Basis**: Source read of `D:\APO_Project\VxAPO\vxapo-app` (Vite 7 + React 19 + TS 5.8 + framer-motion 13 + lucide-react + @radix-ui + @dnd-kit + Electron 44, 2026-08-23) + `CLI Reference Specification.md` / `overview/Project Overview.md` / driver `Configuration and DSP Design.md`.
 > **Shell**: Electron 44 only (`electron/main.mjs` main process + `electron/preload.cjs`, talking over the `window.vxapo` bridge); Tauri has been removed.
 >
@@ -15,7 +15,7 @@
 | Layer | App can do | App does not do |
 |-------|------------|-----------------|
 | Decision/presentation | preset selection, semantic/parameter views, effect editing, EQ curve preview, device switching, import/export, marquee batch operations | does not interpret DSP internals |
-| File system | write `C:\ProgramData\VxAPO\{GUID}\config.toml` (via backend command); read/write preset TOML; clamp values on write | does not write the registry (install/uninstall goes through CLI/driver) |
+| File system | write `C:\ProgramData\VxAPO\{GUID}\config.toml` (via backend command); custom presets live in localStorage (`vxapo.customPresets`); clamp values on write | does not write the registry (install/uninstall goes through CLI/driver) |
 | driver/RT | depends on CLI/driver for device enumeration/install/snapshot | does not touch pipeline/RT or do real-time audio processing |
 
 **Core principle**: The DLL only reads `config.toml`; the App is responsible for all decisions; configuration is never written back by the DLL.
@@ -35,9 +35,12 @@ vxapo-app/
 │                           # scripts: dev / build / electron:dev / electron:build / icon:fix
 ├── index.html / vite.config.ts / tsconfig*.json
 ├── electron/               # Electron main process (the only backend)
-│   ├── main.mjs            # 23 IPC commands + elevated CLI wrapper (see section 8)
+│   ├── main.mjs            # 24 IPC commands + elevated CLI wrapper (see section 8)
 │   ├── preload.cjs         # exposes the window.vxapo bridge (invoke / listen)
-│   └── launch-elevated.mjs / after-pack-rcedit.mjs / app.manifest.xml
+│   ├── launch.mjs          # dev launcher (starts electron.exe as a standard user)
+│   ├── elevation.mjs       # elevated subprocess (runas) wrapper
+│   ├── atomicWrite.mjs     # atomic write (tmp + rename)
+│   └── windowTheme.mjs     # window background and theme resolution
 ├── resources/              # shipped binaries vxapo-cli.exe / vxapo_driver.dll
 ├── icons/                  # icon.ico / icon.icns / multi-size png
 └── src/
@@ -55,11 +58,11 @@ vxapo-app/
 
 ### 2.2 Current conclusions
 
-- The **Electron main process** (`electron/main.mjs`) registers 23 commands via `ipcMain.handle`:
+- The **Electron main process** (`electron/main.mjs`) registers 24 commands via `ipcMain.handle`:
   config read/write (including fingerprint-checked reads), device list, install/uninstall (with
-  rollback), stale-GUID list/migrate/cleanup/ACL repair, progress read, import/export, Explorer
-  reveal, language read/write, window show and window controls. The frontend imports nothing from
-  `@tauri-apps/*`; the only IPC channel is the preload-exposed `window.vxapo` bridge (`invoke` /
+  rollback), stale-GUID list/migrate/cleanup/ACL repair, import/export, Explorer reveal, language
+  read/write, window show and window controls, the first-frame notification `app_ready` and theme
+  setting `set_theme`. The only IPC channel is the preload-exposed `window.vxapo` bridge (`invoke` /
   `listen`).
 - The frontend is split into `components / hooks / lib / data / styles`; business state lives in `App.tsx` and hooks; components are controlled.
 - Implemented: device enumeration, config read/write with 300 ms auto-save debounce, 2 s external
@@ -187,9 +190,10 @@ src/
 | `uninstall_device` / `rollback_install` | elevated CLI uninstall / install-failure rollback |
 | `list_stale_installs` | read-only `vxapo-cli stale list --json` → `StaleInstall[]` |
 | `migrate_stale_install` / `cleanup_stale_install` / `repair_stale_acl` | elevated CLI `stale migrate` / `cleanup` / `fix-acl`: migrate stale GUIDs, clean up orphans, repair config ACL |
-| `read_progress` | read progress file from elevated CLI |
 | `read_import_file` / `export_config` / `open_in_explorer` | import/export and Explorer reveal |
 | `show_main_window` | set background color per system dark mode, then show main window (no white flash) |
+| `app_ready` | maximize and show the window after the first frame renders |
+| `set_theme` | set the system border theme and persist the theme file |
 | `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | window controls (called by the self-drawn top-bar buttons); maximize state changes are pushed to the renderer on `win-max-state` |
 
 ---
@@ -437,11 +441,12 @@ Semantic strength round-trip (`semanticStrength` / `applySemanticStrength`):
 | `migrate_stale_install` | from, to, configFrom?, snapshotFrom? | `String` (MigrationReport JSON) | elevated `stale migrate --from --to --json` |
 | `cleanup_stale_install` | guid | `String` | elevated `stale cleanup -d <guid> --json` |
 | `repair_stale_acl` | guid | `String` | elevated `stale fix-acl -d <guid> --json` |
-| `read_progress` | tag | `String` | read elevated CLI progress file |
 | `read_import_file` | path | `String` | drag-and-drop import file content |
 | `read_lang` / `write_lang` | — / lang | `String` / `()` | read/write UI language `lang.txt` (shared with the installer) |
 | `export_config` / `open_in_explorer` | guid/path | `()` | export and reveal in Explorer |
 | `show_main_window` | — | `()` | set background per system dark mode, show and maximize window |
+| `app_ready` | — | `null` | maximize and show the window after the first frame renders |
+| `set_theme` | mode | `null` | set the system border theme and window background, persist the theme file |
 | `save_dialog` | {title, defaultPath, filters} | `String\|null` | `dialog.showSaveDialog` (null when cancelled) |
 | `win_minimize` / `win_toggle_maximize` / `win_is_maximized` / `win_close` | — | `()` / `boolean` | window controls; maximize state changes are pushed on `win-max-state` |
 
